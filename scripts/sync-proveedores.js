@@ -74,6 +74,11 @@ function stripTags(html) {
 const clean = (s, max = 140) => stripTags(String(s || '')).slice(0, max);
 const slug = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const copToInt = (s) => parseInt(String(s).trim().replace(/,\d{1,2}$/, '').replace(/[^\d]/g, ''), 10);
+// Privacidad: productos y fotos que muestran la marca/web del proveedor
+const plano = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ');
+const ES_TARJETA_REGALO = (t) => /tarjeta(s)? de regalo|gift ?cards?/.test(plano(t));                // se descartan por completo
+const TITULOS_SIN_FOTO = ['silicon arcoiris sellado', 'silicon unicolor sellado'];                    // se publican sin foto (icono)
+const SIN_FOTO = (t) => { const x = plano(t); return TITULOS_SIN_FOTO.some((k) => x.includes(k)); };
 const titleCase = (s) => s.toLowerCase().replace(/(^|[\s'&(-])([a-záéíóúñ])/g, (m, a, b) => a + b.toUpperCase());
 const okUrl = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
 
@@ -342,6 +347,7 @@ async function localizarFotos(products) {
   };
   for (const p of products) {
     if (p.cat !== 'iphone' && p.cat !== 'tech' && p.cat !== 'orig') continue;
+    if (p.cat === 'tech' && SIN_FOTO(p.name)) { delete p.image; continue; }
     resolver(p, p.id);
     for (const v of p.variants || []) resolver(v, v.id);
   }
@@ -366,6 +372,7 @@ function parseOrig(products) {
   for (const p of products) {
     const blob = `${p.title} ${p.product_type} ${(p.tags || []).join(' ')}`;
     if (/muestra|decant/i.test(blob)) continue; // fuera muestras / decants
+    if (ES_TARJETA_REGALO(blob)) continue;      // fuera tarjetas de regalo / gift cards (traen logo y web del proveedor)
     const brand = titleCase(clean(p.vendor || '', 60));
     const variants = (p.variants || []).filter((v) => {
       const m = `${v.title} ${v.option1 || ''}`.match(/(\d+)\s?ml/i);
@@ -659,6 +666,17 @@ async function main() {
       meta.providers[key] = { ok: false, count: kept.length, at: (previous.meta?.providers?.[key]?.at) || null, error: oculto(e.message || e).slice(0, 200) };
       console.log(`FALLO (${meta.providers[key].error}). Se conservan ${kept.length} productos anteriores.`);
     }
+  }
+
+  // Filtro de privacidad final (tambien limpia lo que se conservo de corridas anteriores)
+  {
+    const antes = result.length;
+    for (let k = result.length - 1; k >= 0; k--) if (ES_TARJETA_REGALO(`${result[k].name} ${result[k].model || ''}`)) result.splice(k, 1);
+    let sinFoto = 0;
+    for (const x of result) {
+      if (x.cat === 'tech' && x.image && SIN_FOTO(x.name)) { delete x.image; sinFoto++; }
+    }
+    if (antes !== result.length || sinFoto) console.log(`> privacidad: ${antes - result.length} tarjetas de regalo descartadas, ${sinFoto} productos sin foto con marca (su archivo en img/p se borra en la limpieza)`);
   }
 
   if (!DRY) {
