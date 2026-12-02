@@ -436,6 +436,16 @@ function pickImg(cands, base) {
   return best ? best.replace(/([?&])w=\d+/, '$1w=640') : null;
 }
 
+// iPhone: seguridad de precios
+const MIN_COSTO_IPHONE = 500000;   // un iPhone con costo menor se descarta (lectura sospechosa)
+const IPHONE_RECHAZOS = [];        // unidades descartadas en esta corrida (solo ids, nunca URLs)
+/** "10.490.000" -> 10490000. Devuelve null si el formato es raro (ej. un digito cortado: "10.490.00"). */
+function precioCOP(raw) {
+  const t = String(raw || '').trim().replace(/[.,]$/, '').replace(/,\d{1,2}$/, '');
+  if (/^\d{1,3}(\.\d{3})+$/.test(t) || /^\d{4,}$/.test(t)) return parseInt(t.replace(/\./g, ''), 10);
+  return null;
+}
+
 /** records: [{ href, text, imgs[] }] -> productos agrupados por modelo */
 function parseIphoneCards(records, base) {
   const units = [];
@@ -459,10 +469,15 @@ function parseIphoneCards(records, base) {
     const color = titleCase(clean(t[3], 30));
     if (!color || color.split(' ').length > 3) continue;
     const principal = flat.split(/Tarjeta/i)[0];
-    const pm = principal.match(/\$\s?([\d.]{5,})/);
+    const pm = principal.match(/\$\s*(\d[\d.,]*)/); // toma el numero COMPLETO (sirve para 10 millones o mas)
     if (!pm) continue;
-    const costo = copToInt(pm[1]);
-    if (!costo || costo < 300000) continue;
+    const costo = precioCOP(pm[1]);
+    const tm = flat.match(/Tarjeta\s*\$?\s*(\d[\d.,]*)/i);
+    const tarjeta = tm ? precioCOP(tm[1]) : null;
+    const rechazo = costo == null ? 'formato de precio raro'
+      : costo < MIN_COSTO_IPHONE ? 'costo menor al minimo'
+      : (tarjeta && costo * 5 < tarjeta) ? 'precio incoherente con el de tarjeta (posible digito cortado)' : null;
+    if (rechazo) { IPHONE_RECHAZOS.push(`${modelSlug}/${unitId}: ${rechazo}`); continue; }
     const bat = flat.match(/Bat\.?\s*(\d{2,3})\s?%/i);
     const estado = /semi\s?-?nuevo|usado/i.test(flat) ? 'Seminuevo' : /nuevo/i.test(flat) ? 'Nuevo' : bat ? 'Seminuevo' : 'Nuevo';
     seen.add(modelSlug + '/' + unitId);
@@ -578,6 +593,7 @@ async function syncIphone() {
     console.log(`   html estatico: ${alt.length} modelos / ${countUnits(alt)} unidades`);
     if (countUnits(alt) > countUnits(best)) best = alt;
   }
+  if (IPHONE_RECHAZOS.length) console.log(`   > ${IPHONE_RECHAZOS.length} iPhone descartados por precio sospechoso: ${IPHONE_RECHAZOS.slice(0, 5).join(' | ')}${IPHONE_RECHAZOS.length > 5 ? ' ...' : ''}`);
   return best;
 }
 
@@ -648,6 +664,17 @@ async function main() {
     process.stdout.write(`> ${key}: sincronizando... `);
     try {
       const items = await PROVIDERS[key]();
+      if (key === 'iphone') { // si el precio de una unidad se desploma (>60 %) frente a la corrida anterior, se conserva el anterior y se avisa
+        const antes = new Map();
+        for (const pp of previous.products) for (const vv of pp.variants || []) antes.set(vv.id, vv.price);
+        let frenados = 0;
+        for (const pp of items) {
+          for (const vv of pp.variants) { const o = antes.get(vv.id); if (o && vv.price < o * 0.4) { vv.price = o; frenados++; } }
+          pp.variants.sort((a, b) => a.price - b.price);
+          pp.price = pp.variants[0].price;
+        }
+        if (frenados) console.log(`\n   > aviso: ${frenados} iPhone con bajada brusca de precio (>60 %): se conserva el precio anterior; revisa el proveedor`);
+      }
       const min = rules.minimosParaPublicar[key];
       if (items.length < min) throw new Error(`solo ${items.length} productos (minimo ${min}); posible cambio en el sitio. Prueba --debug`);
       if (key === 'p11') { // perfume que ya no aparece en el proveedor: se conserva como Agotado (con su foto) hasta 60 dias
