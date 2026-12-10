@@ -29,7 +29,7 @@ const GARANTIA_MESES = { Nuevo: 12, Seminuevo: 12 };
 // "Nuevo" (condicion fisica) SOLO si el proveedor dice expresamente que es sellado de fabrica
 const SELLADO_RE = /sellad[oa]|sin\s+activar|0\s*ciclos|ciclos?\s*[:=]?\s*0(?!\d)/i;
 // Salud de bateria: "Bat. 95%", "Bateria 95 %", "Salud de bateria: 95%", "95% de bateria"
-const BATERIA_RE = /(?:bat(?:er[ií]a)?\.?|salud(?:\s+de\s+bater[ií]a)?)\s*:?\s*(\d{2,3})\s?%|(\d{2,3})\s?%\s*(?:de\s+)?bater[ií]a/i;
+const BATERIA_RE = /\b(?:bat(?:er[ií]a)?\.?|salud(?:\s+de\s+bater[ií]a)?)\s*:?\s*(\d{2,3})\s?%|(\d{2,3})\s?%\s*(?:de\s+)?bater[ií]a/i;
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'data', 'products.json');
@@ -450,8 +450,80 @@ function precioCOP(raw) {
   return null;
 }
 
-/** records: [{ href, text, imgs[] }] -> productos agrupados por modelo */
-function parseIphoneCards(records, base) {
+/* ---------------- lectura de la ficha del iPhone (estado, bateria, SIM, incluye) ---------------- */
+const lineas = (t) => String(t || '').replace(/ /g, ' ').split(/\n+/).map((l) => l.trim()).filter(Boolean);
+const sinUrls = (v) => oculto(String(v || '').replace(/https?:\/\/\S+/gi, '')).replace(/\s+/g, ' ').trim();
+const ETIQUETA_ESTADO = /^(semi\s?-?\s?nuevo|nuevo|usado)$/i;
+
+/** Etiqueta de estado del proveedor: SEMINUEVO / NUEVO (linea suelta, "Estado: Nuevo" o en mayusculas). */
+function etiquetaEstado(text) {
+  const ls = lineas(text);
+  for (const l of ls) {
+    const m = l.replace(/^estado\s*:?\s*/i, '').match(ETIQUETA_ESTADO);
+    if (m) return /^nuevo$/i.test(m[1]) ? 'Nuevo' : 'Seminuevo';
+  }
+  const flat = ls.join(' ');
+  if (/\bsemi\s?-?\s?nuevo\b|\busado\b/i.test(flat)) return 'Seminuevo';
+  if (/\bNUEVO\b/.test(flat)) return 'Nuevo'; // etiqueta en mayusculas
+  return null;
+}
+/** La etiqueta del proveedor manda; sin etiqueta, "Nuevo" solo si dice sellado / sin activar / 0 ciclos. */
+const decidirEstado = (u) => u.lbl || (u.sealed ? 'Nuevo' : 'Seminuevo');
+
+function leerBateria(text) {
+  const flat = lineas(text).join(' ');
+  const m = flat.match(BATERIA_RE);
+  const n = m ? Number(m[1] || m[2]) : NaN;
+  return n >= 50 && n <= 100 ? n : null;
+}
+function normSim(v) {
+  const t = String(v || '').replace(/e-?sim/gi, 'eSIM').replace(/sim\s*f[ií]sica/gi, 'SIM física').replace(/\bsim\b/gi, 'SIM').replace(/\s*\+\s*/g, ' + ').replace(/\s+/g, ' ').trim();
+  return t.length >= 3 && t.length <= 40 && !/[$\d]{4,}/.test(t) ? t : null;
+}
+function leerSim(text) {
+  const ls = lineas(text);
+  for (let k = 0; k < ls.length; k++) {
+    const m = ls[k].match(/^SIM\s*:?\s*(.*)$/i);
+    if (m) { const v = normSim(m[1] || ls[k + 1]); if (v) return v; }
+  }
+  const flat = ls.join(' ');
+  const m = flat.match(/(e-?sim\s*\+\s*sim\s*f[ií]sica|sim\s*f[ií]sica\s*\+\s*e-?sim|dual\s*sim|e-?sim|sim\s*f[ií]sica|nano\s*sim)/i);
+  return m ? normSim(m[1]) : null;
+}
+function leerIncluye(text) {
+  const ls = lineas(text);
+  for (let k = 0; k < ls.length; k++) {
+    const m = ls[k].match(/^Incluye\s*:?\s*(.*)$/i);
+    if (!m) continue;
+    const partes = m[1] ? [m[1]] : [];
+    for (let n = k + 1; partes.length < 4 && n < ls.length && n <= k + 4; n++) { // lista en varias lineas
+      if (/\$|^(agregar|comprar|bater|sim\b|garant|estado|desde|tarjeta|unidades|otras|disponible|selecciona|mismo)/i.test(ls[n]) || ls[n].length > 60) break;
+      partes.push(ls[n]);
+    }
+    const v = sinUrls(partes.join(', ').replace(/\s*[•·]\s*/g, ', ').replace(/,\s*,/g, ',')).slice(0, 160);
+    if (v.length >= 3 && !/\$/.test(v)) return v;
+  }
+  return null;
+}
+
+/** Titulo: "iPhone 14" en una linea y "128 GB · Azul" en otra; o todo junto ("iPhone 14 128 GB Azul"). */
+function tituloIphone(ls, flat) {
+  const SEP = String.raw`(?:[·•|]|\s[-–—]\s)`;
+  const mi = ls.findIndex((l) => /^iPhone\b/i.test(l) && l.length <= 40 && !/\d\s?(?:GB|TB)\b/i.test(l) && !/\$/.test(l));
+  const ci = ls.findIndex((l) => new RegExp(`^\\d+\\s?(?:GB|TB)\\s*${SEP}\\s*\\S`, 'i').test(l));
+  if (mi >= 0 && ci >= 0) {
+    const parts = ls[ci].split(new RegExp(`\\s*${SEP}\\s*`));
+    return { model: clean(ls[mi], 40).replace(/\s+/g, ' '), gb: parts[0], color: parts[1] };
+  }
+  const TITLE = /iPhone\s+(.+?)\s+(\d+\s?(?:GB|TB))\s+([^$()]+?)(?=\s+(?:Nuevo|Semi\s?-?Nuevo|Usado|Bat\.?|e-?Sim|Sim\b|Desde|\$|Tarjeta)|\s*$)/i;
+  let t = null;
+  for (const l of ls) if (/^iPhone\s+.+\d\s?(GB|TB)\s+\S/i.test(l)) { t = l.match(TITLE); if (t) break; }
+  if (!t) t = flat.match(TITLE);
+  return t ? { model: 'iPhone ' + clean(t[1], 40), gb: t[2], color: t[3] } : null;
+}
+
+/** records: [{ href, text, imgs[] }] -> unidades (cada iPhone disponible, con su bateria, estado, SIM e incluye) */
+function unidadesIphone(records, base) {
   const units = [];
   const seen = new Set();
   for (const r of records) {
@@ -460,17 +532,11 @@ function parseIphoneCards(records, base) {
     const modelSlug = hm[1].toLowerCase();
     const unitId = hm[2].toLowerCase();
     if (/^\d+(gb|tb)$/.test(unitId) || seen.has(modelSlug + '/' + unitId)) continue; // enlaces de filtro por capacidad
-    const text = String(r.text || '').replace(/ /g, ' ');
-    const flat = text.replace(/\s+/g, ' ').trim().replace(/(Tarjeta\s*\$?\s?[\d.,]+).*$/i, '$1'); // corta lo que venga despues del precio (unidad vecina)
-    const TITLE = /iPhone\s+(.+?)\s+(\d+\s?(?:GB|TB))\s+([^$()]+?)(?=\s+(?:Nuevo|Semi\s?-?Nuevo|Usado|Bat\.?|e-?Sim|Sim\b|Desde|\$|Tarjeta)|\s*$)/i;
-    let t = null;
-    for (const line of text.split(/\n+/)) { // primero por linea (innerText), luego texto plano
-      const l = line.trim();
-      if (/^iPhone\s+.+\d\s?(GB|TB)\s+\S/i.test(l)) { t = l.match(TITLE); if (t) break; }
-    }
-    if (!t) t = flat.match(TITLE);
+    const ls = lineas(r.text);
+    const flat = ls.join(' ').replace(/(Tarjeta\s*\$?\s?[\d.,]+).*$/i, '$1'); // corta lo que venga despues del precio (unidad vecina)
+    const t = tituloIphone(ls, flat);
     if (!t) continue;
-    const color = titleCase(clean(t[3], 30));
+    const color = titleCase(clean(t.color, 30));
     if (!color || color.split(' ').length > 3) continue;
     const principal = flat.split(/Tarjeta/i)[0];
     const pm = principal.match(/\$\s*(\d[\d.,]*)/); // toma el numero COMPLETO (sirve para 10 millones o mas)
@@ -482,25 +548,32 @@ function parseIphoneCards(records, base) {
       : costo < MIN_COSTO_IPHONE ? 'costo menor al minimo'
       : (tarjeta && costo * 5 < tarjeta) ? 'precio incoherente con el de tarjeta (posible digito cortado)' : null;
     if (rechazo) { IPHONE_RECHAZOS.push(`${modelSlug}/${unitId}: ${rechazo}`); continue; }
-    const bm = flat.match(BATERIA_RE);
-    const bnum = bm ? Number(bm[1] || bm[2]) : null;
-    const bat = bnum >= 50 && bnum <= 100 ? [null, bnum] : null;
-    // Condicion fisica: con % de bateria o sin decir "sellado" => Seminuevo. Nuevo solo si es sellado de fabrica.
-    const estado = bat ? 'Seminuevo' : /semi\s?-?nuevo|usado/i.test(flat) ? 'Seminuevo' : SELLADO_RE.test(flat) ? 'Nuevo' : 'Seminuevo';
     seen.add(modelSlug + '/' + unitId);
     units.push({
-      modelSlug, unitId, model: 'iPhone ' + clean(t[1], 40),
-      gb: t[2].toUpperCase().replace(/\s?(GB|TB)/, ' $1'), color, estado,
-      battery: bat ? bat[1] : null, costo, image: okUrl(pickImg(r.imgs, base)),
+      modelSlug, unitId, href: r.href, model: t.model,
+      gb: t.gb.toUpperCase().replace(/\s?(GB|TB)/, ' $1'), color,
+      lbl: etiquetaEstado(flat), sealed: SELLADO_RE.test(flat),
+      battery: leerBateria(flat), sim: leerSim(principal), incluye: leerIncluye(r.text),
+      costo, image: okUrl(pickImg(r.imgs, base)), leido: false,
     });
   }
+  return units;
+}
+
+/** unidades -> productos agrupados por modelo (el href de la unidad NUNCA se guarda) */
+function agruparIphone(units) {
   const byModel = new Map();
   for (const u of units) {
     const id = 'iphone-' + u.modelSlug;
     if (!byModel.has(id)) byModel.set(id, { id, cat: 'iphone', provider: 'iphone', name: u.model, brand: 'Apple', model: u.model, image: null, variants: [], price: 0, inStock: true });
     const p = byModel.get(id);
     if (!p.image && u.image) p.image = u.image;
-    p.variants.push({ id: `${id}-${u.unitId}`, gb: u.gb, color: u.color, estado: u.estado, battery: u.battery, garantia: GARANTIA_MESES[u.estado] || GARANTIA_MESES.Seminuevo, price: precioIphone(u.costo), image: u.image, inStock: true });
+    const estado = decidirEstado(u);
+    const v = { id: `${id}-${u.unitId}`, gb: u.gb, color: u.color, estado, battery: u.battery, garantia: GARANTIA_MESES[estado] || GARANTIA_MESES.Seminuevo, price: precioIphone(u.costo), image: u.image, inStock: true };
+    if (u.sim) v.sim = u.sim;
+    if (u.incluye) v.incluye = u.incluye;
+    if (u.leido) v.leido = true;
+    p.variants.push(v);
   }
   return [...byModel.values()].map((p) => {
     p.variants.sort((a, b) => a.price - b.price);
@@ -508,6 +581,72 @@ function parseIphoneCards(records, base) {
     for (const v of p.variants) if (!v.image || v.image === p.image) delete v.image; // solo se guarda si difiere de la del modelo
     return p;
   });
+}
+function parseIphoneCards(records, base) { return agruparIphone(unidadesIphone(records, base)); }
+
+// Datos ya leidos en corridas anteriores (bateria, SIM, incluye no cambian por unidad): evita reabrir cada ficha
+let CACHE_IPHONE = new Map();
+const setCacheIphone = (products) => { CACHE_IPHONE = new Map(products.filter((p) => p.cat === 'iphone').flatMap((p) => (p.variants || []).map((v) => [v.id, v]))); };
+const MAX_FICHAS = 250; // tope de fichas nuevas por corrida
+
+/** Aplica el texto de la ficha de una unidad (solo rellena lo que falta). */
+function aplicarFicha(u, texto) {
+  const todas = lineas(texto);
+  const mi = todas.findIndex((l) => /^iPhone\b/i.test(l) && l.length <= 40 && !/\$/.test(l));
+  const win = (mi >= 0 ? todas.slice(Math.max(0, mi - 4), mi + 40) : todas.slice(0, 60)).join('\n'); // solo la cabecera de ESTA unidad
+  const cut = win.split(/unidades\s+disponibles|otras\s+unidades|mismo\s+modelo/i)[0];
+  u.lbl = u.lbl || etiquetaEstado(cut);
+  if (u.battery == null) u.battery = leerBateria(cut);
+  if (!u.sim) u.sim = leerSim(cut) || leerSim(win);
+  if (!u.incluye) u.incluye = leerIncluye(cut) || leerIncluye(win);
+  u.sealed = u.sealed || SELLADO_RE.test(cut);
+  u.leido = true;
+}
+const htmlATexto = (h) => decode(String(h).replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr|span|label)>/gi, '\n').replace(/<[^>]+>/g, '\n'));
+
+async function enriquecerIphone(units, base, ctx) {
+  const st = { cache: 0, leidas: 0, fallidas: 0, pendientes: 0 };
+  const pendientes = [];
+  for (const u of units) {
+    const c = CACHE_IPHONE.get(`iphone-${u.modelSlug}-${u.unitId}`);
+    if (c && c.leido) {
+      if (u.battery == null && c.battery) u.battery = c.battery;
+      if (!u.sim && c.sim) u.sim = c.sim;
+      if (!u.incluye && c.incluye) u.incluye = c.incluye;
+      if (!u.lbl && c.estado) u.lbl = c.estado;
+      u.leido = true; st.cache++; continue;
+    }
+    const completa = u.lbl && u.sim && u.incluye && (u.battery != null || u.lbl === 'Nuevo');
+    if (completa) { u.leido = true; continue; }
+    pendientes.push(u);
+  }
+  const lote = pendientes.slice(0, MAX_FICHAS);
+  st.pendientes = pendientes.length - lote.length;
+  let k = 0;
+  const trabajador = async () => {
+    const page = ctx ? await ctx.newPage() : null;
+    try {
+      while (k < lote.length) {
+        const u = lote[k++];
+        try {
+          const url = new URL(u.href, base).href;
+          let texto;
+          if (page) {
+            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+            await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+            await page.waitForTimeout(400);
+            texto = await page.evaluate(() => (document.querySelector('main') || document.body).innerText);
+          } else {
+            texto = htmlATexto((await http(url)).text);
+            await sleep(150);
+          }
+          aplicarFicha(u, texto); st.leidas++;
+        } catch { st.fallidas++; }
+      }
+    } finally { if (page) await page.close(); }
+  };
+  await Promise.all(Array.from({ length: 4 }, trabajador));
+  return st;
 }
 
 /** Plan B sin navegador: saca tarjetas del HTML estatico (si el sitio las trae renderizadas). */
@@ -532,14 +671,23 @@ function iphoneRecordsFromHtml(html) {
 }
 const parseIphone = (html, base) => parseIphoneCards(iphoneRecordsFromHtml(html), base);
 
-async function renderIphone(url) {
+/** Abre Chromium (Playwright) y ejecuta fn(ctx). Errores claros: modulo ausente vs. navegador que no arranca. */
+async function conNavegador(fn) {
   let chromium;
-  try { ({ chromium } = require('playwright')); } catch { throw new Error('Playwright no esta instalado'); }
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  try { ({ chromium } = require('playwright')); }
+  catch (e) { throw new Error(`no se pudo cargar el modulo playwright (${e.code || 'error'}); revisa que se instale en el mismo paso que sharp`); }
+  let browser;
+  try { browser = await chromium.launch({ args: ['--no-sandbox'] }); }
+  catch (e) { throw new Error('Chromium no arranca (falta "npx playwright install chromium"): ' + String(e.message).split('\n')[0]); }
   try {
     const ctx = await browser.newContext({ userAgent: UA, locale: 'es-CO', viewport: { width: 1280, height: 900 } });
+    return await fn(ctx);
+  } finally { await browser.close(); }
+}
+
+async function renderIphone(url, ctx) {
+  {
     const page = await ctx.newPage();
-    if (DEBUG) page.on('response', (r) => { if (/json/i.test(r.headers()['content-type'] || '')) console.log(`\n   [debug] JSON ${r.status()} ${oculto(new URL(r.url()).pathname).slice(0, 120)}`); });
     await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
     const countLinks = () => page.evaluate(() => document.querySelectorAll('a[href*="/iphone/"]').length);
     let last = -1, stable = 0;
@@ -577,8 +725,6 @@ async function renderIphone(url) {
       }
       return out;
     });
-  } finally {
-    await browser.close();
   }
 }
 
@@ -586,25 +732,33 @@ const countUnits = (ps) => ps.reduce((n, p) => n + p.variants.length, 0);
 async function syncIphone() {
   const base = new URL(baseDe('iphone')).origin;
   const url = `${base}/iphone/inventario`;
-  let best = [];
+  const min = rules.minimosParaPublicar.iphone;
+  let units = [];
+  let via = 'html estatico';
   if (!NO_BROWSER) {
     try {
-      best = parseIphoneCards(await renderIphone(url), base);
-      console.log(`\n   navegador: ${best.length} modelos / ${countUnits(best)} unidades`);
+      await conNavegador(async (ctx) => {
+        const u = unidadesIphone(await renderIphone(url, ctx), base);
+        console.log(`\n   navegador: ${u.length} unidades`);
+        if (u.length >= min) { units = u; via = 'navegador'; const e = await enriquecerIphone(units, base, ctx); logFichas(e); }
+      });
     } catch (e) { console.log(`\n   (sin navegador: ${oculto(String(e.message).split('\n')[0])})`); }
   }
-  if (best.length < rules.minimosParaPublicar.iphone) { // plan B: HTML estatico
+  if (units.length < min) { // plan B: HTML estatico
     const { text } = await http(url);
     dump('iphone', text);
-    const alt = parseIphone(text, base);
-    console.log(`   html estatico: ${alt.length} modelos / ${countUnits(alt)} unidades`);
-    if (countUnits(alt) > countUnits(best)) best = alt;
+    const alt = unidadesIphone(iphoneRecordsFromHtml(text), base);
+    console.log(`   html estatico: ${alt.length} unidades`);
+    if (alt.length > units.length) { units = alt; via = 'html estatico'; logFichas(await enriquecerIphone(units, base, null)); }
   }
-  { const semis = best.flatMap((p) => p.variants).filter((v) => v.estado === 'Seminuevo');
-    console.log(`   > iPhone: ${countUnits(best)} unidades (${best.flatMap((p) => p.variants).filter((v) => v.estado === 'Nuevo').length} sellados, ${semis.length} seminuevos; ${semis.filter((v) => v.battery).length} con bateria leida, ${semis.filter((v) => !v.battery).length} sin %)`); }
+  const best = agruparIphone(units);
+  const vs = best.flatMap((p) => p.variants);
+  const semis = vs.filter((v) => v.estado === 'Seminuevo');
+  console.log(`   > iPhone (${via}): ${vs.length} unidades en ${best.length} modelos (${vs.length - semis.length} nuevos, ${semis.length} seminuevos); bateria leida en ${vs.filter((v) => v.battery).length}, SIM en ${vs.filter((v) => v.sim).length}, "incluye" en ${vs.filter((v) => v.incluye).length}`);
   if (IPHONE_RECHAZOS.length) console.log(`   > ${IPHONE_RECHAZOS.length} iPhone descartados por precio sospechoso: ${IPHONE_RECHAZOS.slice(0, 5).join(' | ')}${IPHONE_RECHAZOS.length > 5 ? ' ...' : ''}`);
   return best;
 }
+const logFichas = (e) => console.log(`   > fichas: ${e.leidas} leidas, ${e.cache} desde la memoria, ${e.fallidas} fallidas${e.pendientes ? `, ${e.pendientes} pendientes para la proxima corrida` : ''}`);
 
 /* ---------------------- 4) Innovacion (WooCommerce) ---------------------- */
 const SUBCATS = [
@@ -672,6 +826,7 @@ async function main() {
     }
     process.stdout.write(`> ${key}: sincronizando... `);
     try {
+      if (key === 'iphone') setCacheIphone(previous.products);
       const items = await PROVIDERS[key]();
       if (key === 'iphone') { // si el precio de una unidad se desploma (>60 %) frente a la corrida anterior, se conserva el anterior y se avisa
         const antes = new Map();
@@ -752,5 +907,5 @@ async function main() {
   console.log(`OK: ${result.length} productos escritos en data/products.json`);
 }
 
-module.exports = { parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand };
+module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand };
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

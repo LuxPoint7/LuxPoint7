@@ -214,6 +214,71 @@
     var n = vs.map(function (v) { return v.battery; }), lo = Math.min.apply(null, n), hi = Math.max.apply(null, n);
     return ['tag-batt tag-batt-' + bateriaTono(lo), '🔋 Batería ' + (lo === hi ? lo + '%' : lo + '–' + hi + '%')];
   }
+  // Iconos limpios (SVG de linea, sin librerias)
+  var ICONS = {
+    bat: 'M3 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM22 10.5v3M5 10v4M8 10v4M11 10v4',
+    sim: 'M8 2h7l5 5v13a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM9.5 12h5v6h-5z',
+    shield: 'M12 2.5l7.5 3v5.5c0 5-3.2 8.2-7.5 10-4.3-1.8-7.5-5-7.5-10V5.5zM8.8 11.8l2.3 2.3 4.2-4.4'
+  };
+  function icon(name) {
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    ['viewBox:0 0 24 24', 'width:22', 'height:22', 'fill:none', 'stroke:currentColor', 'stroke-width:1.8', 'stroke-linecap:round', 'stroke-linejoin:round', 'aria-hidden:true', 'focusable:false'].forEach(function (kv) {
+      var q = kv.indexOf(':'); svg.setAttribute(kv.slice(0, q), kv.slice(q + 1));
+    });
+    var path = document.createElementNS(NS, 'path'); path.setAttribute('d', ICONS[name]); svg.appendChild(path);
+    return svg;
+  }
+  function spec(ic, label, value, tone) {
+    return el('div', { class: 'spec' + (tone ? ' spec-' + tone : '') }, icon(ic), el('span', { class: 'spec-l', text: label }), el('strong', { class: 'spec-v', text: value }));
+  }
+
+  // Ficha del iPhone en la vista rapida: estado, modelo, capacidad y color, precio, 3 datos clave y selector de unidades
+  function iphoneHead(info, p, d) {
+    var s = d.state, v = s.v;
+    var est = v ? v.estado : '';
+    info.appendChild(el('div', { class: 'iq-head' },
+      el('span', { class: 'iq-state' + (est === 'Nuevo' ? ' is-new' : ''), text: est.toUpperCase() }),
+      el('h2', { class: 'qv-title', text: p.model }),
+      el('div', { class: 'iq-sub', text: v ? v.gb + ' · ' + v.color : '' })));
+    info.appendChild(el('div', { class: 'price-row' }, el('span', { class: 'price', text: fmt(d.price) })));
+
+    var batTxt = v && v.battery ? v.battery + '%' : (est === 'Nuevo' ? 'Equipo nuevo' : 'Consultar');
+    info.appendChild(el('div', { class: 'specs' },
+      spec('bat', 'BATERÍA', batTxt, v && v.battery ? bateriaTono(v.battery) : ''),
+      spec('sim', 'SIM', (v && v.sim) || 'Consultar'),
+      spec('shield', 'GARANTÍA', mesesDe(v) ? mesesDe(v) + ' meses' : 'Consultar')));
+
+    var make = function (label, key, opts, wide) {
+      var sel = el('select', { 'aria-label': label });
+      opts.forEach(function (o) { var op = el('option', { value: o, text: o }); if (o === s.s[key]) op.selected = true; sel.appendChild(op); });
+      sel.addEventListener('change', function () { delete ivSel[p.id].vid; ivSel[p.id][key] = sel.value; renderQuick(); });
+      return el('label', { class: wide ? 'wide' : '' }, label, sel);
+    };
+    var cfg = [];
+    if (s.gbs.length > 1) cfg.push(make('Capacidad', 'gb', s.gbs));
+    var ests = uniq(p.variants.filter(function (x) { return x.gb === s.s.gb && x.color === s.s.color; }).map(function (x) { return x.estado; }));
+    if (ests.length > 1) cfg.push(make('Estado', 'estado', ests));
+    if (s.colors.length > 1) cfg.push(make('Color', 'color', s.colors, cfg.length % 2 === 0));
+    if (cfg.length) { var cfgBox = el('div', { class: 'selectors' }); cfg.forEach(function (n) { cfgBox.appendChild(n); }); info.appendChild(cfgBox); }
+
+    if (s.units.length > 1) { // varias unidades con distinta bateria / precio: se elige y se actualiza todo al instante
+      var list = el('div', { class: 'units', role: 'radiogroup', 'aria-label': 'Unidades disponibles de esta configuración' });
+      var difSim = uniq(s.units.map(function (g) { return g.v.sim || ''; })).length > 1;
+      s.units.forEach(function (g) {
+        var on = g.ids.indexOf(s.s.vid) >= 0;
+        var b = el('button', { type: 'button', class: 'unit' + (on ? ' on' : ''), role: 'radio', 'aria-checked': on ? 'true' : 'false' },
+          el('span', { class: 'unit-bat unit-' + (g.v.battery ? bateriaTono(g.v.battery) : 'none'), text: g.v.battery ? '🔋 ' + g.v.battery + '%' : 'Batería: consultar' }),
+          el('span', { class: 'unit-meta', text: (difSim && g.v.sim ? g.v.sim + (g.n > 1 ? ' · ' : '') : '') + (g.n > 1 ? g.n + ' disponibles' : '') }),
+          el('span', { class: 'unit-price', text: fmt(g.v.price) }));
+        b.addEventListener('click', function () { ivSel[p.id].vid = g.v.id; renderQuick(); });
+        list.appendChild(b);
+      });
+      info.appendChild(el('div', { class: 'units-wrap' }, el('div', { class: 'units-t', text: 'Elige la unidad (batería y precio)' }), list));
+    }
+    if (v && v.incluye) info.appendChild(el('div', { class: 'iq-inc' }, el('b', { text: 'Incluye: ' }), v.incluye));
+  }
+
   // Lista de "Revisado por LuxPoint7": tus líneas + la garantía real del equipo elegido
   function revisionLines(v) {
     var l = REVISION_IPHONE.filter(function (t) { return !/garant/i.test(t); });
@@ -245,15 +310,18 @@
     var estados = uniq(p.variants.filter(function (v) { return v.gb === s.gb && v.color === s.color; }).map(function (v) { return v.estado; }));
     if (estados.indexOf(s.estado) < 0) s.estado = estados[0];
     var pool = p.variants.filter(function (x) { return x.gb === s.gb && x.color === s.color && x.estado === s.estado; });
-    var bk = function (x) { return x.battery ? String(x.battery) : ''; };
-    var bats = uniq(pool.map(bk)).sort(function (x, y) { return Number(y || 0) - Number(x || 0); }); // mejor bateria primero
-    if (bats.indexOf(s.bat) < 0) s.bat = bk(pool.slice().sort(function (x, y) { return x.price - y.price; })[0] || {}); // por defecto, la mas economica
-    var v = pool.filter(function (x) { return bk(x) === s.bat; }).sort(function (x, y) { return x.price - y.price; })[0];
-    var batOpts = bats.map(function (b) {
-      var m = Math.min.apply(null, pool.filter(function (x) { return bk(x) === b; }).map(function (x) { return x.price; }));
-      return { value: b, label: (b ? b + '%' : 'Sin dato') + ' · ' + fmt(m) };
+    if (!s.vid || !pool.some(function (x) { return x.id === s.vid; })) { // por defecto, la unidad mas economica
+      s.vid = pool.slice().sort(function (x, y) { return x.price - y.price; })[0].id;
+    }
+    var v = pool.filter(function (x) { return x.id === s.vid; })[0];
+    // unidades distintas (mejor bateria primero); las identicas se agrupan
+    var groups = [], idx = {};
+    pool.slice().sort(function (x, y) { return (y.battery || 0) - (x.battery || 0) || x.price - y.price; }).forEach(function (x) {
+      var k = [x.battery || '', x.price, x.sim || '', x.incluye || ''].join('|');
+      if (idx[k]) { idx[k].n++; idx[k].ids.push(x.id); return; }
+      idx[k] = { v: x, n: 1, ids: [x.id] }; groups.push(idx[k]);
     });
-    return { s: s, gbs: gbs, colors: colors, estados: estados, bats: bats, batOpts: batOpts, v: v };
+    return { s: s, gbs: gbs, colors: colors, estados: estados, units: groups, v: v };
   }
 
   function extraTags(p) {
@@ -283,7 +351,7 @@
       if (v && v.battery) d.tags.push(bateriaTag(v.battery));
       if (v) {
         d.price = v.price; d.image = v.image || p.image;
-        d.cartItem = { key: v.id, cat: p.cat, name: p.model, variant: v.gb + ' · ' + v.color + ' · ' + v.estado + (v.battery ? ' · Batería ' + v.battery + '%' : '') + (mesesDe(v) ? ' · Garantía ' + mesesDe(v) + ' meses' : ''), price: v.price, image: d.image };
+        d.cartItem = { key: v.id, cat: p.cat, name: p.model, variant: v.gb + ' · ' + v.color + ' · ' + v.estado + (v.battery ? ' · Batería ' + v.battery + '%' : '') + (v.sim ? ' · SIM ' + v.sim : '') + (mesesDe(v) ? ' · Garantía ' + mesesDe(v) + ' meses' : ''), price: v.price, image: d.image };
       }
     } else if (p.cat === 'tech') {
       d.chips.push(p.subcatLabel);
@@ -328,45 +396,25 @@
     var d = view(p);
     qvBody.textContent = '';
     var tags = el('div', { class: 'card-tags' });
-    extraTags(p).concat(d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
-    if (p.cat === 'iphone' && d.state.v) tags.appendChild(el('span', { class: 'tag' + (d.state.v.estado === 'Nuevo' ? ' tag-gold' : ''), text: d.state.v.estado }));
+    extraTags(p).concat(p.cat === 'iphone' ? [] : d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
     if (!d.inStock) tags.appendChild(el('span', { class: 'tag tag-red', text: 'Agotado' }));
     var media = el('div', { class: 'qv-media' }, imgNode(d.image, EMOJI[p.cat], true), tags);
 
     var info = el('div', { class: 'qv-info' });
-    if (d.brand && p.cat !== 'tech') info.appendChild(el('div', { class: 'card-brand', text: d.brand }));
-    info.appendChild(el('h2', { class: 'qv-title', text: p.cat === 'iphone' ? p.model : p.name }));
-    var pr = el('div', { class: 'price-row' }, el('span', { class: 'price', text: fmt(d.price) }));
-    if (d.old) {
-      pr.appendChild(el('span', { class: 'price-old', title: 'Precio de referencia del mercado', text: fmt(d.old) }));
-      pr.appendChild(el('span', { class: 'save', text: 'Ahorras ' + fmt(d.old - d.price) }));
-    }
-    info.appendChild(pr);
-
-    var chips = el('div', { class: 'badge-row' });
-    d.chips.forEach(function (c) { if (c) chips.appendChild(el('span', { class: 'chip', text: c })); });
-
-    if (d.state) { // selectores dinamicos del iPhone
-      var s = d.state;
-      var make = function (label, key, opts, wide) {
-        var sel = el('select', { 'aria-label': label });
-        opts.forEach(function (o) { var op = el('option', { value: o, text: o }); if (o === s.s[key]) op.selected = true; sel.appendChild(op); });
-        sel.addEventListener('change', function () { ivSel[p.id][key] = sel.value; renderQuick(); });
-        return el('label', { class: wide ? 'wide' : '' }, label, sel);
-      };
-      info.appendChild(el('div', { class: 'selectors' },
-        make('Capacidad', 'gb', s.gbs),
-        make('Estado', 'estado', uniq(p.variants.filter(function (x) { return x.gb === s.s.gb && x.color === s.s.color; }).map(function (x) { return x.estado; }))),
-        make('Color', 'color', s.colors, true)));
-      if (s.batOpts.length > 1) { // varias unidades del mismo modelo con distinta salud de bateria y precio
-        var bsel = el('select', { 'aria-label': 'Salud de batería' });
-        s.batOpts.forEach(function (o) { var op = el('option', { value: o.value, text: o.label }); if (o.value === s.s.bat) op.selected = true; bsel.appendChild(op); });
-        bsel.addEventListener('change', function () { ivSel[p.id].bat = bsel.value; renderQuick(); });
-        info.appendChild(el('div', { class: 'selectors' }, el('label', { class: 'wide' }, '🔋 Salud de batería (cada una con su precio)', bsel)));
+    if (p.cat === 'iphone' && d.state) iphoneHead(info, p, d);
+    else {
+      if (d.brand && p.cat !== 'tech') info.appendChild(el('div', { class: 'card-brand', text: d.brand }));
+      info.appendChild(el('h2', { class: 'qv-title', text: p.name }));
+      var pr = el('div', { class: 'price-row' }, el('span', { class: 'price', text: fmt(d.price) }));
+      if (d.old) {
+        pr.appendChild(el('span', { class: 'price-old', title: 'Precio de referencia del mercado', text: fmt(d.old) }));
+        pr.appendChild(el('span', { class: 'save', text: 'Ahorras ' + fmt(d.old - d.price) }));
       }
-      if (s.v && !s.v.battery) chips.appendChild(el('span', { class: 'chip chip-ok', text: s.v.estado === 'Nuevo' ? 'Equipo nuevo sellado' : 'Batería: consultar' }));
+      info.appendChild(pr);
+      var chips = el('div', { class: 'badge-row' });
+      d.chips.forEach(function (c) { if (c) chips.appendChild(el('span', { class: 'chip', text: c })); });
+      if (chips.childNodes.length) info.appendChild(chips);
     }
-    if (chips.childNodes.length) info.appendChild(chips);
 
     // Stock
     var stock;

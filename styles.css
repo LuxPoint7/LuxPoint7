@@ -347,3 +347,32 @@ img { -webkit-user-drag: none; user-drag: none; -webkit-touch-callout: none; }
   .ticker-set[aria-hidden="true"] { display: none; }
   .trustbar-in.ticker { -webkit-mask-image: none; mask-image: none; }
 }
+
+
+/* ---- Vista rapida del iPhone ---- */
+.iq-head { display: grid; gap: 4px; padding-right: 30px; }
+.iq-head .qv-title { padding-right: 0; font-size: 1.5rem; }
+.iq-state { justify-self: start; font-size: .7rem; font-weight: 800; letter-spacing: .09em; padding: 4px 10px; border-radius: 999px; background: var(--ink); color: #fff; }
+.iq-state.is-new { background: var(--gold); color: var(--ink); }
+.iq-sub { font-size: 1rem; color: var(--ink-2); font-weight: 600; }
+.qv-info .iq-head ~ .price-row .price { font-size: 2rem; letter-spacing: -.01em; }
+.specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.spec { display: grid; justify-items: center; align-content: start; gap: 3px; text-align: center; padding: 10px 6px; border: 1px solid var(--line); border-radius: 12px; background: #fafaf8; color: var(--ink-2); }
+.spec svg { color: var(--ink); }
+.spec-l { font-size: .62rem; letter-spacing: .09em; font-weight: 700; color: var(--muted); }
+.spec-v { font-size: .92rem; line-height: 1.2; color: var(--ink); overflow-wrap: anywhere; }
+.spec-ok { background: var(--green-bg); border-color: #bfe6cf; } .spec-ok svg, .spec-ok .spec-v { color: #0b6b3a; }
+.spec-mid { background: #fff6dc; border-color: #f0d98a; } .spec-mid svg, .spec-mid .spec-v { color: #8a5a00; }
+.spec-low { background: #fdecec; border-color: #f2b8b8; } .spec-low svg, .spec-low .spec-v { color: #a12020; }
+.units-wrap { display: grid; gap: 6px; }
+.units-t { font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+.units { display: grid; gap: 6px; max-height: 190px; overflow: auto; }
+.unit { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; text-align: left; width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); cursor: pointer; font: inherit; }
+.unit:hover { border-color: var(--gold-d); }
+.unit.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: #fffbe8; }
+.unit-bat { font-weight: 800; font-size: .9rem; }
+.unit-ok { color: #0b6b3a; } .unit-mid { color: #8a5a00; } .unit-low { color: #a12020; } .unit-none { color: var(--muted); font-weight: 600; }
+.unit-meta { font-size: .76rem; color: var(--muted); }
+.unit-price { font-weight: 800; }
+.iq-inc { font-size: .88rem; background: #fafaf8; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; color: var(--ink-2); }
+@media (max-width: 420px) { .spec-v { font-size: .82rem; } .iq-head .qv-title { font-size: 1.3rem; } }
