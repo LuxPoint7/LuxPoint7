@@ -24,8 +24,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { precioP11, precioOriginal, precioIphone, precioTech, rules } = require('./pricing');
 
-// Garantia (meses) por estado del iPhone
-const GARANTIA_MESES = { Nuevo: 12, Seminuevo: 8 };
+// Garantia (meses): 12 en todos los iPhone (nuevos y seminuevos)
+const GARANTIA_MESES = { Nuevo: 12, Seminuevo: 12 };
+// "Nuevo" (condicion fisica) SOLO si el proveedor dice expresamente que es sellado de fabrica
+const SELLADO_RE = /sellad[oa]|sin\s+activar|0\s*ciclos|ciclos?\s*[:=]?\s*0(?!\d)/i;
+// Salud de bateria: "Bat. 95%", "Bateria 95 %", "Salud de bateria: 95%", "95% de bateria"
+const BATERIA_RE = /(?:bat(?:er[ií]a)?\.?|salud(?:\s+de\s+bater[ií]a)?)\s*:?\s*(\d{2,3})\s?%|(\d{2,3})\s?%\s*(?:de\s+)?bater[ií]a/i;
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'data', 'products.json');
@@ -478,13 +482,16 @@ function parseIphoneCards(records, base) {
       : costo < MIN_COSTO_IPHONE ? 'costo menor al minimo'
       : (tarjeta && costo * 5 < tarjeta) ? 'precio incoherente con el de tarjeta (posible digito cortado)' : null;
     if (rechazo) { IPHONE_RECHAZOS.push(`${modelSlug}/${unitId}: ${rechazo}`); continue; }
-    const bat = flat.match(/Bat\.?\s*(\d{2,3})\s?%/i);
-    const estado = /semi\s?-?nuevo|usado/i.test(flat) ? 'Seminuevo' : /nuevo/i.test(flat) ? 'Nuevo' : bat ? 'Seminuevo' : 'Nuevo';
+    const bm = flat.match(BATERIA_RE);
+    const bnum = bm ? Number(bm[1] || bm[2]) : null;
+    const bat = bnum >= 50 && bnum <= 100 ? [null, bnum] : null;
+    // Condicion fisica: con % de bateria o sin decir "sellado" => Seminuevo. Nuevo solo si es sellado de fabrica.
+    const estado = bat ? 'Seminuevo' : /semi\s?-?nuevo|usado/i.test(flat) ? 'Seminuevo' : SELLADO_RE.test(flat) ? 'Nuevo' : 'Seminuevo';
     seen.add(modelSlug + '/' + unitId);
     units.push({
       modelSlug, unitId, model: 'iPhone ' + clean(t[1], 40),
       gb: t[2].toUpperCase().replace(/\s?(GB|TB)/, ' $1'), color, estado,
-      battery: bat ? Number(bat[1]) : null, costo, image: okUrl(pickImg(r.imgs, base)),
+      battery: bat ? bat[1] : null, costo, image: okUrl(pickImg(r.imgs, base)),
     });
   }
   const byModel = new Map();
@@ -593,6 +600,8 @@ async function syncIphone() {
     console.log(`   html estatico: ${alt.length} modelos / ${countUnits(alt)} unidades`);
     if (countUnits(alt) > countUnits(best)) best = alt;
   }
+  { const semis = best.flatMap((p) => p.variants).filter((v) => v.estado === 'Seminuevo');
+    console.log(`   > iPhone: ${countUnits(best)} unidades (${best.flatMap((p) => p.variants).filter((v) => v.estado === 'Nuevo').length} sellados, ${semis.length} seminuevos; ${semis.filter((v) => v.battery).length} con bateria leida, ${semis.filter((v) => !v.battery).length} sin %)`); }
   if (IPHONE_RECHAZOS.length) console.log(`   > ${IPHONE_RECHAZOS.length} iPhone descartados por precio sospechoso: ${IPHONE_RECHAZOS.slice(0, 5).join(' | ')}${IPHONE_RECHAZOS.length > 5 ? ' ...' : ''}`);
   return best;
 }

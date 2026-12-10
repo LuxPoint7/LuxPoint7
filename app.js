@@ -15,7 +15,7 @@
     { id: 'all', nav: 'Todo', title: 'Todo LuxPoint7', desc: 'Perfumes, iPhone y tecnología en un solo carrito. Cada categoría se despacha desde su propia bodega.' },
     { id: 'p11', nav: 'Perfumería 1.1 · 100 ml', title: 'Perfumería 1.1 · Frascos de 100 ml', desc: 'Solo frascos de 100 ml. Envío directo desde bodega con remitente LuxPoint7.' },
     { id: 'orig', nav: 'Perfumería Original', title: 'Perfumería Original', desc: '100 % Original Certificado. Árabes, diseñador y nicho, más combos y dúos.' },
-    { id: 'iphone', nav: 'iPhone', title: 'iPhone originales · Nuevos y seminuevos', desc: 'Garantía de 12 meses en equipos nuevos y 8 meses en seminuevos. Despacho controlado: cada equipo pasa por nosotros para revisión antes de llegar a ti.' },
+    { id: 'iphone', nav: 'iPhone', title: 'iPhone originales · Nuevos y seminuevos', desc: '12 meses de garantía en todos los iPhone. Despacho controlado: cada equipo pasa por nosotros para revisión antes de llegar a ti.' },
     { id: 'tech', nav: 'Innovación y Accesorios', title: 'Innovación y accesorios de alta calidad', desc: 'Carga rápida, audífonos, smart watch, hogar y gamer a precios competitivos.' }
   ];
 
@@ -58,7 +58,7 @@
   };
 
   /* -------------------------------- estado -------------------------------- */
-  var NEW_DAYS = 7;   // dias que un producto nuevo lleva la etiqueta "Nuevo"
+  var NEW_DAYS = 7;   // dias que un producto recien agregado lleva la etiqueta "Recién llegado"
   var S = { cat: 'all', q: '', qRaw: '', sort: 'rel', sel: {}, shown: PAGE, min: null, max: null, view: 'all', fuzzy: false };
   var DEST = {};      // ids destacados (data/destacados.json)
   var products = [];
@@ -187,13 +187,14 @@
   function withBrand(brand, name) { return brand && norm(name).indexOf(norm(brand)) !== 0 ? brand + ' ' + name : name; }
   // Lista que se muestra en cada iPhone. EDÍTALA para que diga exactamente lo que tú revisas.
   var REVISION_IPHONE = [
-  'Verificación física y funcional antes del despacho',
-  'Registro en video completo del equipo y su empaque protegido',
-  'Envío asegurado por Inter Rapidísimo (3 a 6 días hábiles)'
-];
+    'Lo recibimos y lo revisamos nosotros antes de enviártelo',
+    'Prueba de pantalla, cámaras, sonido, botones y carga',
+    'Verificación de IMEI y de que no tenga bloqueos de cuenta',
+    'Salud de batería indicada en cada equipo seminuevo'
+  ];
   // Garantía por estado del equipo (meses). Cámbiala aquí si algún día cambian las condiciones.
-  var GARANTIA = { 'Nuevo': 12, 'Seminuevo': 8 };
-  function mesesDe(v) { return (v && (Number(v.garantia) || GARANTIA[v.estado])) || 0; }
+  var GARANTIA = { 'Nuevo': 12, 'Seminuevo': 12 };
+  function mesesDe(v) { return (v && (GARANTIA[v.estado] || Number(v.garantia))) || 0; }
   function garantiaTxt(m) { return m + ' meses de garantía'; }
   // Etiqueta de la tarjeta: si el modelo tiene nuevos y seminuevos a la vez, muestra el rango.
   function garantiaCard(p) {
@@ -202,6 +203,16 @@
     var ms = uniq(vs.map(mesesDe).filter(Boolean)).sort(function (x, y) { return x - y; });
     if (!ms.length) return null;
     return ms.length === 1 ? garantiaTxt(ms[0]) : 'Garantía ' + ms[0] + '–' + ms[ms.length - 1] + ' meses';
+  }
+  // Bateria: insignia por nivel de salud (verde >= 90, ambar 80-89, rojo < 80)
+  function bateriaTono(n) { return n >= 90 ? 'ok' : n >= 80 ? 'mid' : 'low'; }
+  function bateriaTag(n) { return ['tag-batt tag-batt-' + bateriaTono(n), '🔋 Batería ' + n + '%']; }
+  function bateriaCard(p) {
+    var vs = p.variants.filter(function (v) { return v.inStock !== false && v.battery; });
+    if (!vs.length) vs = p.variants.filter(function (v) { return v.battery; });
+    if (!vs.length) return null;
+    var n = vs.map(function (v) { return v.battery; }), lo = Math.min.apply(null, n), hi = Math.max.apply(null, n);
+    return ['tag-batt tag-batt-' + bateriaTono(lo), '🔋 Batería ' + (lo === hi ? lo + '%' : lo + '–' + hi + '%')];
   }
   // Lista de "Revisado por LuxPoint7": tus líneas + la garantía real del equipo elegido
   function revisionLines(v) {
@@ -233,15 +244,22 @@
     if (colors.indexOf(s.color) < 0) s.color = colors[0];
     var estados = uniq(p.variants.filter(function (v) { return v.gb === s.gb && v.color === s.color; }).map(function (v) { return v.estado; }));
     if (estados.indexOf(s.estado) < 0) s.estado = estados[0];
-    var v = p.variants.filter(function (x) { return x.gb === s.gb && x.color === s.color && x.estado === s.estado; })
-      .sort(function (a, b) { return a.price - b.price; })[0];
-    return { s: s, gbs: gbs, colors: colors, estados: estados, v: v };
+    var pool = p.variants.filter(function (x) { return x.gb === s.gb && x.color === s.color && x.estado === s.estado; });
+    var bk = function (x) { return x.battery ? String(x.battery) : ''; };
+    var bats = uniq(pool.map(bk)).sort(function (x, y) { return Number(y || 0) - Number(x || 0); }); // mejor bateria primero
+    if (bats.indexOf(s.bat) < 0) s.bat = bk(pool.slice().sort(function (x, y) { return x.price - y.price; })[0] || {}); // por defecto, la mas economica
+    var v = pool.filter(function (x) { return bk(x) === s.bat; }).sort(function (x, y) { return x.price - y.price; })[0];
+    var batOpts = bats.map(function (b) {
+      var m = Math.min.apply(null, pool.filter(function (x) { return bk(x) === b; }).map(function (x) { return x.price; }));
+      return { value: b, label: (b ? b + '%' : 'Sin dato') + ' · ' + fmt(m) };
+    });
+    return { s: s, gbs: gbs, colors: colors, estados: estados, bats: bats, batOpts: batOpts, v: v };
   }
 
   function extraTags(p) {
     var t = [];
     if (isDest(p)) t.push(['tag-gold', '⭐ Destacado']);
-    if (isNew(p)) t.push(['tag-blue', 'Nuevo']);
+    if (isNew(p)) t.push(['tag-blue', 'Recién llegado']);
     return t;
   }
 
@@ -262,6 +280,7 @@
       d.state = ivState(p);
       var v = d.state.v;
       if (v && mesesDe(v)) d.tags.push(['tag-green', garantiaTxt(mesesDe(v))]);
+      if (v && v.battery) d.tags.push(bateriaTag(v.battery));
       if (v) {
         d.price = v.price; d.image = v.image || p.image;
         d.cartItem = { key: v.id, cat: p.cat, name: p.model, variant: v.gb + ' · ' + v.color + ' · ' + v.estado + (v.battery ? ' · Batería ' + v.battery + '%' : '') + (mesesDe(v) ? ' · Garantía ' + mesesDe(v) + ' meses' : ''), price: v.price, image: d.image };
@@ -277,7 +296,7 @@
   /* -------------------------------- tarjeta -------------------------------- */
   // Tarjeta limpia: foto, marca, nombre y precio. Todo lo demas esta en la vista rapida (al hacer clic).
   function card(p) {
-    var d = p.cat === 'iphone' ? { name: p.model, brand: p.brand || 'Apple', price: p.price, image: p.image, tags: garantiaCard(p) ? [['tag-green', garantiaCard(p)]] : [], old: null } : view(p);
+    var d = p.cat === 'iphone' ? { name: p.model, brand: p.brand || 'Apple', price: p.price, image: p.image, tags: [garantiaCard(p) ? ['tag-green', garantiaCard(p)] : null, bateriaCard(p)].filter(Boolean), old: null } : view(p);
     var node = el('article', { class: 'card' + (p.inStock ? '' : ' soldout'), 'data-id': p.id, tabindex: '0', role: 'button', 'aria-label': 'Ver detalle de ' + d.name });
     var tags = el('div', { class: 'card-tags' });
     extraTags(p).concat(d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
@@ -339,7 +358,13 @@
         make('Capacidad', 'gb', s.gbs),
         make('Estado', 'estado', uniq(p.variants.filter(function (x) { return x.gb === s.s.gb && x.color === s.s.color; }).map(function (x) { return x.estado; }))),
         make('Color', 'color', s.colors, true)));
-      if (s.v) chips.appendChild(el('span', { class: 'chip chip-ok', text: s.v.battery ? 'Batería ' + s.v.battery + '%' : (s.v.estado === 'Nuevo' ? 'Equipo nuevo' : 'Batería: consultar') }));
+      if (s.batOpts.length > 1) { // varias unidades del mismo modelo con distinta salud de bateria y precio
+        var bsel = el('select', { 'aria-label': 'Salud de batería' });
+        s.batOpts.forEach(function (o) { var op = el('option', { value: o.value, text: o.label }); if (o.value === s.s.bat) op.selected = true; bsel.appendChild(op); });
+        bsel.addEventListener('change', function () { ivSel[p.id].bat = bsel.value; renderQuick(); });
+        info.appendChild(el('div', { class: 'selectors' }, el('label', { class: 'wide' }, '🔋 Salud de batería (cada una con su precio)', bsel)));
+      }
+      if (s.v && !s.v.battery) chips.appendChild(el('span', { class: 'chip chip-ok', text: s.v.estado === 'Nuevo' ? 'Equipo nuevo sellado' : 'Batería: consultar' }));
     }
     if (chips.childNodes.length) info.appendChild(chips);
 
@@ -455,7 +480,7 @@
     };
     mk('all', 'Todos');
     if (nDest || S.view === 'dest') mk('dest', '⭐ Destacados (' + nDest + ')');
-    if (nNew || S.view === 'nuevo') mk('nuevo', '🆕 Novedades (' + nNew + ')');
+    if (nNew || S.view === 'nuevo') mk('nuevo', '🆕 Recién llegados (' + nNew + ')');
     box.hidden = box.childNodes.length < 2;
   }
 
@@ -473,7 +498,7 @@
     if (S.min != null || S.max != null) {
       chips.push(['Precio: ' + (S.min != null ? fmt(S.min) : 'cualquiera') + ' – ' + (S.max != null ? fmt(S.max) : 'cualquiera'), function () { S.min = null; S.max = null; syncPriceUI(); }]);
     }
-    if (S.view !== 'all') chips.push([S.view === 'dest' ? '⭐ Destacados' : '🆕 Novedades', function () { S.view = 'all'; }]);
+    if (S.view !== 'all') chips.push([S.view === 'dest' ? '⭐ Destacados' : '🆕 Recién llegados', function () { S.view = 'all'; }]);
     activeDefs().forEach(function (d) {
       Object.keys(selOf(d.key)).forEach(function (v) {
         chips.push([d.label + ': ' + (d.fmt ? d.fmt(v) : v), function () { delete selOf(d.key)[v]; ivSel = {}; }]);
@@ -630,6 +655,44 @@
       });
   }
 
+  /* ------------------- barra superior en movimiento (ticker) ------------------- */
+  function initTicker() {
+    var row = document.querySelector('.trustbar-in');
+    if (!row || row.getAttribute('data-ticker')) return;
+    row.setAttribute('data-ticker', '1');
+    var set = el('div', { class: 'ticker-set' });
+    Array.prototype.slice.call(row.children).forEach(function (k) { set.appendChild(k); });
+    var copy = set.cloneNode(true); copy.setAttribute('aria-hidden', 'true'); // la copia hace el bucle continuo
+    var track = el('div', { class: 'ticker-track' }, set, copy);
+    row.appendChild(track); row.classList.add('ticker');
+    row.addEventListener('click', function () { row.classList.toggle('paused'); }); // en el celular: toca para pausar / seguir
+    var w = set.offsetWidth;
+    if (w) track.style.animationDuration = Math.max(18, Math.round(w / 55)) + 's'; // velocidad constante y suave
+  }
+
+  /* --------------- nieve navideña (1 dic - 10 ene), ligera y sin bloquear clics --------------- */
+  function initSnow() {
+    var d = new Date(), m = d.getMonth() + 1, day = d.getDate();
+    if (!((m === 12) || (m === 1 && day <= 10))) return;
+    try { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (e) { /* ignore */ }
+    try { if (localStorage.getItem('lp_nosnow') === '1') return; } catch (e) { /* ignore */ }
+    var box = el('div', { id: 'lp-snow', 'aria-hidden': 'true' });
+    var n = window.innerWidth < 700 ? 30 : 42, rnd = Math.random;
+    for (var i = 0; i < n; i++) {
+      var f = el('span', { class: 'snowflake' + (i % 5 === 0 ? ' gold' : '') });
+      var size = 3 + rnd() * 6, dur = 10 + rnd() * 12;
+      f.style.left = (rnd() * 100).toFixed(1) + '%';
+      f.style.width = f.style.height = size.toFixed(1) + 'px';
+      f.style.opacity = (0.55 + rnd() * 0.4).toFixed(2);
+      f.style.animationDuration = dur.toFixed(1) + 's';
+      f.style.animationDelay = '-' + (rnd() * dur).toFixed(1) + 's'; // ya vienen cayendo al entrar
+      f.style.setProperty('--dx', ((rnd() - 0.5) * 120).toFixed(0) + 'px');
+      box.appendChild(f);
+    }
+    document.body.appendChild(box);
+    document.addEventListener('visibilitychange', function () { box.classList.toggle('paused', document.hidden); }); // sin gastar bateria en segundo plano
+  }
+
   function init() {
     var q = document.getElementById('q');
     var t;
@@ -651,6 +714,7 @@
     qv.addEventListener('close', function () { qvProduct = null; restoreHash(); });
     window.addEventListener('hashchange', function () { if (!openFromHash() && qv.open && !/#p=/.test(location.hash)) qv.close(); });
     buildPriceUI();
+    initTicker(); initSnow();
     // Proteccion basica de fotos: sin menu de clic derecho / pulsacion larga y sin arrastrar. Es solo un freno, no una garantia.
     document.addEventListener('contextmenu', function (e) { if (e.target && e.target.tagName === 'IMG') e.preventDefault(); });
     document.addEventListener('dragstart', function (e) { if (e.target && e.target.tagName === 'IMG') e.preventDefault(); });
