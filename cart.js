@@ -12,7 +12,7 @@
     brand: 'LuxPoint7',
     carrier: 'Inter Rapidísimo',
     eta: '3 a 6 días hábiles',
-    payments: ['Nequi', 'Banco Agrario (Ahorros)'],
+    payments: ['Nequi', 'Llave Bre-B'],
     // Un "paquete" por proveedor/bodega. freeFrom = monto del subtotal (en precios LuxPoint7) desde el cual
     // ESE proveedor envia gratis. flete = costo de envio conocido si no es gratis (null = se confirma por WhatsApp).
     providers: {
@@ -314,7 +314,12 @@
       });
     });
     if (a.fleteUnknown) detalle.push('(flete por confirmar)');
-    return { codigo: code, fecha: when, nombre: c.nombre, telefono: c.celular, direccion: c.ciudad + ' — ' + c.direccion, detalle: detalle.join('\n'), total: a.total };
+    return {
+      codigo: code, fecha: when, nombre: c.nombre, cedula: c.cedula, telefono: c.celular,
+      ciudad: c.ciudad, direccion: c.direccion, detalles: c.detalles,
+      transportadora: CONFIG.carrier, pago: c.pago,
+      detalle: detalle.join('\n'), total: a.total
+    };
   }
 
   function buildMessage(code, c, a) {
@@ -323,11 +328,13 @@
     L.push('');
     L.push('*DATOS DE ENVÍO*');
     L.push('Nombre: ' + c.nombre);
+    L.push('Cédula (C.C.): ' + c.cedula);
     L.push('Celular: ' + c.celular);
     L.push('Ciudad/Depto: ' + c.ciudad);
     L.push('Dirección: ' + c.direccion);
-    L.push('Medio de pago preferido: ' + c.pago);
+    L.push('Detalles de entrega: ' + c.detalles);
     L.push('Transportadora: ' + CONFIG.carrier + ' (' + CONFIG.eta + ')');
+    L.push('Medio de pago: ' + c.pago);
     L.push('');
 
     var directos = a.groups.filter(function (g) { return g.info.dispatch === 'directo'; });
@@ -379,16 +386,20 @@
     var fd = new FormData(form);
     var c = {
       nombre: String(fd.get('nombre') || '').trim().replace(/\s+/g, ' '),
+      cedula: String(fd.get('cedula') || '').replace(/[^\d]/g, ''),
       celular: String(fd.get('celular') || '').replace(/[^\d]/g, ''),
       ciudad: String(fd.get('ciudad') || '').trim().replace(/\s+/g, ' '),
       direccion: String(fd.get('direccion') || '').trim().replace(/\s+/g, ' '),
-      pago: String(fd.get('pago') || '')
+      detalles: String(fd.get('detalles') || '').trim().replace(/\s+/g, ' '),
+      pago: String(fd.get('pago') || '')   // la transportadora es fija (CONFIG.carrier): no se lee del formulario
     };
     var err = '';
     if (c.nombre.length < 5 || c.nombre.indexOf(' ') < 0) err = 'Escribe tu nombre completo (nombre y apellido).';
+    else if (!/^\d{6,10}$/.test(c.cedula)) err = 'Escribe tu cédula (solo números, entre 6 y 10 dígitos).';
     else if (!/^3\d{9}$/.test(c.celular)) err = 'Escribe un celular colombiano de 10 dígitos (empieza por 3).';
     else if (c.ciudad.length < 4) err = 'Indica ciudad y departamento (ej. Neiva, Huila).';
-    else if (c.direccion.length < 8) err = 'Escribe la dirección de entrega completa (con barrio o conjunto).';
+    else if (c.direccion.length < 8) err = 'Escribe la dirección completa: calle, número y barrio.';
+    else if (c.detalles.length < 5) err = 'Cuéntanos los detalles de entrega: conjunto, torre, piso, portería o "Casa primer piso".';
     else if (CONFIG.payments.indexOf(c.pago) < 0) err = 'Elige un medio de pago.';
     else if (!/^\d{10,15}$/.test(publicConfig.whatsapp)) err = 'La tienda aún no tiene WhatsApp configurado. Intenta más tarde.';
     if (err) { formError.textContent = err; return; }
