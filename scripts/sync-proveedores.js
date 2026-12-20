@@ -371,20 +371,37 @@ async function localizarFotos(products) {
 }
 
 /* ---------------------- 2) Perfumeria Original (Shopify) ------------------ */
+// Perfumeria Original: combos / duos ARMABLES se descartan; perfumes individuales (cualquier ml) y estuches oficiales se conservan
+const ESTUCHE_OFICIAL = /\b(estuche|cofre|gift\s*set|set\s+de\s+regalo|set)\b/;
+const COMBO_ARMABLE = /\bcombos?\b|\barma\s+(tu|el|tus)\b|\barmar\b|\barmable|\b2\s?x\s?1\b|\bx\s?2\b|\bdos\s+perfumes\b|\b2\s+perfumes\b/;
+const DUO_PAQUETE = /(^|\s)d[uú]os?\s+(de|\+|:|-)|^d[uú]os?\b|\bd[uú]os\b/;          // "Duo de ...", "Duo + ...", "DUO ..." al inicio, "duos"
+function esComboArmable(p) {
+  const t = plano(p.title);
+  const tags = (p.tags || []).map(plano);
+  const tipo = plano(p.product_type);
+  const aux = [...tags, tipo, plano(p.handle || '')].join(' ');
+  if (COMBO_ARMABLE.test(t) || /\bcombos?\b|arma[-\s]?tu|armable/.test(aux)) return true;
+  // selector de dos fragancias (Shopify: opciones tipo "Fragancia 1" / "Fragancia 2")
+  const ops = (p.options || []).map((o) => plano(o && o.name));
+  if (ops.filter((n) => /fragancia|perfume|aroma/.test(n)).length >= 2 || ops.some((n) => /(fragancia|perfume|aroma)\s*[12]\b|primer|segund/.test(n))) return true;
+  // "duo" solo cuenta como paquete si no es un estuche oficial y la palabra funciona como paquete (no como parte del nombre del frasco)
+  if (!ESTUCHE_OFICIAL.test(t) && (DUO_PAQUETE.test(t) || tags.concat(tipo).some((x) => /^d[uú]os?$/.test(x.trim())))) return true;
+  return false;
+}
+
 function parseOrig(products) {
   const out = [];
+  parseOrig.combosDescartados = 0;
   for (const p of products) {
     const blob = `${p.title} ${p.product_type} ${(p.tags || []).join(' ')}`;
     if (/muestra|decant/i.test(blob)) continue; // fuera muestras / decants
     if (ES_TARJETA_REGALO(blob)) continue;      // fuera tarjetas de regalo / gift cards (traen logo y web del proveedor)
+    if (esComboArmable(p)) { parseOrig.combosDescartados++; continue; } // fuera combos y duos armables
     const brand = titleCase(clean(p.vendor || '', 60));
-    const variants = (p.variants || []).filter((v) => {
-      const m = `${v.title} ${v.option1 || ''}`.match(/(\d+)\s?ml/i);
-      return !m || Number(m[1]) >= 50;
-    });
+    const variants = p.variants || []; // sin tope de ml: 75, 80, 100, 125, 200... (las muestras ya se descartaron arriba y el costo minimo filtra miniaturas)
     const tags = (p.tags || []).join(' ').toLowerCase() + ' ' + String(p.title).toLowerCase();
     const gender = /mujer|dama|women|femen|pour femme|\bher\b/.test(tags) ? 'mujer' : /hombre|\bmen\b|masculin|homme|\bhim\b/.test(tags) ? 'hombre' : 'unisex';
-    const combo = /estuche|\bset\b|\bkit\b|d[uú]o|combo|cofre|pack/i.test(p.title);
+    const combo = /estuche|\bset\b|\bkit\b|cofre|\bpack\b/i.test(p.title); // estuche oficial (producto cerrado, precio unico)
     const img = okUrl((p.images && p.images[0] && p.images[0].src) || '');
     for (const v of variants) {
       const costo = Math.round(parseFloat(v.price));
@@ -412,7 +429,9 @@ async function syncOrig() {
     all.push(...list);
     await sleep(600);
   }
-  return parseOrig(all);
+  const res = parseOrig(all);
+  console.log(`\n   > Perfumeria Original: ${parseOrig.combosDescartados} combos/duos armables descartados (${all.length} productos leidos, ${res.length} opciones publicadas)`);
+  return res;
 }
 
 /* ------------------------- 3) iPhone ------------------------- */
