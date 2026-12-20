@@ -308,7 +308,9 @@
   }
   function orderRecord(code, when, c, a) {
     var detalle = [];
+    var CAB = { p11: 'Perfumería 1.1', orig: 'Perfumería Original', iphone: 'iPhone', tech: 'Innovación' }; // encabezado por categoria: tu hoja los usa para separar los textos de despacho
     a.groups.forEach(function (g) {
+      detalle.push('[' + (CAB[g.cat] || g.cat) + ']');
       g.items.forEach(function (it) {
         detalle.push(it.qty + ' x ' + it.name + (it.variant ? ' (' + it.variant + ')' : '') + ' — ' + fmt(it.price * it.qty));
       });
