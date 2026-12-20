@@ -376,3 +376,8 @@ img { -webkit-user-drag: none; user-drag: none; -webkit-touch-callout: none; }
 .unit-price { font-weight: 800; }
 .iq-inc { font-size: .88rem; background: #fafaf8; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; color: var(--ink-2); }
 @media (max-width: 420px) { .spec-v { font-size: .82rem; } .iq-head .qv-title { font-size: 1.3rem; } }
+
+
+/* ---- Formulario de compra: campo informativo y area de detalles ---- */
+#checkout-form input[readonly] { background: #f1f1ee; color: var(--ink-2); font-weight: 700; cursor: not-allowed; border-style: dashed; }
+#checkout-form textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #c9c9c2; font-weight: 400; background: #fff; border-radius: 8px; font: inherit; resize: vertical; min-height: 64px; }
