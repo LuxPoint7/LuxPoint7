@@ -389,16 +389,36 @@ function esComboArmable(p) {
   return false;
 }
 
+// Perfumeria Original: solo perfumes completos de 75 ml o mas y estuches oficiales
+const ML_MIN_ORIG = 75;
+const BLOQUEO_MUESTRA = /muestra|decant|decans|sample|\bvial(es)?\b/i;       // se descarta SIEMPRE (producto o variante)
+const BLOQUEO_MINI = /\bmini(s|atura|aturas)?\b|bolsillo/i;                  // se descarta salvo en estuches oficiales
+const mlDe = (t) => { const m = String(t || '').match(/(\d+(?:[.,]\d+)?)\s?ml/i); return m ? parseFloat(m[1].replace(',', '.')) : null; };
+
 function parseOrig(products) {
   const out = [];
   parseOrig.combosDescartados = 0;
+  parseOrig.pequenosDescartados = 0; // muestras, decants, minis y presentaciones de menos de 75 ml (por opcion de compra)
+  parseOrig.sinTamano = 0;           // opciones sin ml legible (se publican; revisa el log)
   for (const p of products) {
     const blob = `${p.title} ${p.product_type} ${(p.tags || []).join(' ')}`;
-    if (/muestra|decant/i.test(blob)) continue; // fuera muestras / decants
+    const estuche = /\b(estuche|cofre|gift\s*set)\b/.test(plano(p.title)); // estuche oficial: sin regla de ml ni de "mini"
+    if (BLOQUEO_MUESTRA.test(blob)) { parseOrig.pequenosDescartados += (p.variants || []).length || 1; continue; } // fuera muestras / decants / samples / viales
+    if (!estuche && BLOQUEO_MINI.test(blob)) { parseOrig.pequenosDescartados += (p.variants || []).length || 1; continue; }  // fuera minis / bolsillo
     if (ES_TARJETA_REGALO(blob)) continue;      // fuera tarjetas de regalo / gift cards (traen logo y web del proveedor)
     if (esComboArmable(p)) { parseOrig.combosDescartados++; continue; } // fuera combos y duos armables
     const brand = titleCase(clean(p.vendor || '', 60));
-    const variants = p.variants || []; // sin tope de ml: 75, 80, 100, 125, 200... (las muestras ya se descartaron arriba y el costo minimo filtra miniaturas)
+    // Por opcion de compra: la muestra puede venir solo en la variante ("10 ml (Muestra)"). Estuches oficiales: sin regla de ml.
+    const mlTitulo = mlDe(p.title);
+    const variants = (p.variants || []).filter((v) => {
+      const vt = `${v.title || ''} ${v.option1 || ''} ${v.option2 || ''}`;
+      if (BLOQUEO_MUESTRA.test(vt) || (!estuche && BLOQUEO_MINI.test(vt))) { parseOrig.pequenosDescartados++; return false; }
+      if (estuche) return true;
+      const ml = mlDe(vt) ?? mlTitulo;
+      if (ml == null) { parseOrig.sinTamano++; return true; }
+      if (ml < ML_MIN_ORIG) { parseOrig.pequenosDescartados++; return false; }
+      return true;
+    });
     const tags = (p.tags || []).join(' ').toLowerCase() + ' ' + String(p.title).toLowerCase();
     const gender = /mujer|dama|women|femen|pour femme|\bher\b/.test(tags) ? 'mujer' : /hombre|\bmen\b|masculin|homme|\bhim\b/.test(tags) ? 'hombre' : 'unisex';
     const combo = /estuche|\bset\b|\bkit\b|cofre|\bpack\b/i.test(p.title); // estuche oficial (producto cerrado, precio unico)
@@ -430,7 +450,7 @@ async function syncOrig() {
     await sleep(600);
   }
   const res = parseOrig(all);
-  console.log(`\n   > Perfumeria Original: ${parseOrig.combosDescartados} combos/duos armables descartados (${all.length} productos leidos, ${res.length} opciones publicadas)`);
+  console.log(`\n   > Perfumeria Original: ${parseOrig.combosDescartados} combos/duos armables descartados, ${parseOrig.pequenosDescartados} muestras/minis/menos de ${ML_MIN_ORIG} ml descartados, ${parseOrig.sinTamano} sin ml legible (${all.length} productos leidos, ${res.length} opciones publicadas)`);
   return res;
 }
 
