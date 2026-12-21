@@ -401,7 +401,7 @@
     else if (!/^3\d{9}$/.test(c.celular)) err = 'Escribe un celular colombiano de 10 dígitos (empieza por 3).';
     else if (c.ciudad.length < 4) err = 'Indica ciudad y departamento (ej. Neiva, Huila).';
     else if (c.direccion.length < 8) err = 'Escribe la dirección completa: calle, número y barrio.';
-    else if (c.detalles.length < 5) err = 'Cuéntanos los detalles de entrega: conjunto, torre, piso, portería o "Casa primer piso".';
+    else if (c.detalles.length < 2) err = 'Escribe los detalles de entrega (ej. "Casa", "Local", "Piso 2", "Torre B Apto 502").';
     else if (CONFIG.payments.indexOf(c.pago) < 0) err = 'Elige un medio de pago.';
     else if (!/^\d{10,15}$/.test(publicConfig.whatsapp)) err = 'La tienda aún no tiene WhatsApp configurado. Intenta más tarde.';
     if (err) { formError.textContent = err; return; }
