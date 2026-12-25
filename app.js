@@ -331,6 +331,40 @@
     return t;
   }
 
+  /* ---------------- descripcion / caracteristicas (texto limpio del robot, siempre con textContent) ---------------- */
+  var DESC_LARGA = 520; // desde estos caracteres la vista rapida muestra "Ver todo"
+  function descLines(txt) { return typeof txt === 'string' ? txt.split('\n').map(function (l) { return l.trim(); }) : []; }
+  function descBlock(txt) {
+    var body = el('div', { class: 'qv-desc-body' }), ul = null;
+    descLines(txt).forEach(function (l) {
+      if (!l) { ul = null; return; }
+      var m = /^•\s+(.+)$/.exec(l);
+      if (m) { if (!ul) { ul = el('ul', { class: 'qv-desc-list' }); body.appendChild(ul); } ul.appendChild(el('li', { text: m[1] })); }
+      else { ul = null; body.appendChild(el('p', { text: l })); }
+    });
+    if (!body.childNodes.length) return null; // sin descripcion: no se muestra nada
+    var box = el('section', { class: 'qv-desc', 'aria-label': 'Descripción / Características' }, el('h3', { class: 'qv-desc-t', text: 'Descripción / Características' }), body);
+    if (txt.length > DESC_LARGA) {
+      body.classList.add('is-clamped');
+      var more = el('button', { type: 'button', class: 'btn-link qv-desc-more', 'aria-expanded': 'false', text: 'Ver todo' });
+      more.addEventListener('click', function () {
+        var open = body.classList.toggle('is-clamped') === false;
+        more.textContent = open ? 'Ver menos' : 'Ver todo'; more.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      box.appendChild(more);
+    }
+    return box;
+  }
+  // Tarjeta del catalogo: 1-2 lineas discretas (primera frase util; si solo hay viñetas, las dos primeras)
+  function descCard(txt) {
+    var ls = descLines(txt).filter(Boolean), t = '';
+    var prose = ls.filter(function (l) { return l.charAt(0) !== '•' && l.length >= 25; })[0];
+    if (prose) t = prose;
+    else t = ls.filter(function (l) { return l.charAt(0) === '•'; }).slice(0, 2).map(function (l) { return l.slice(2); }).join(' · ') || ls[0] || '';
+    if (t.length > 110) { t = t.slice(0, 110); t = t.slice(0, Math.max(t.lastIndexOf(' '), 60)).replace(/[\s,;:.\-]+$/, '') + '…'; }
+    return t;
+  }
+
   /* ------------------- datos de presentacion de un producto ------------------- */
   function view(p) {
     var d = { p: p, name: p.name, brand: p.brand || '', price: p.price, old: null, image: p.image, tags: [], chips: [], cartItem: null, state: null, inStock: p.inStock !== false };
@@ -374,9 +408,11 @@
     if (p.cat === 'iphone' && p.variants.length > 1) pr.appendChild(el('span', { class: 'price-from', text: 'Desde' }));
     pr.appendChild(el('span', { class: 'price', text: fmt(d.price) }));
     if (d.old) pr.appendChild(el('span', { class: 'price-old', title: 'Precio de referencia del mercado', text: fmt(d.old) }));
+    var cd = p.cat === 'tech' && p.desc ? descCard(p.desc) : '';
     node.appendChild(el('div', { class: 'card-body' },
       el('div', { class: 'card-brand', text: p.cat === 'tech' ? '' : d.brand }),
       el('h3', { class: 'card-name', text: d.name }),
+      cd ? el('p', { class: 'card-desc', text: cd }) : null,
       pr));
     node.addEventListener('click', function () { openQuick(p); });
     node.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQuick(p); } });
@@ -414,6 +450,8 @@
       var chips = el('div', { class: 'badge-row' });
       d.chips.forEach(function (c) { if (c) chips.appendChild(el('span', { class: 'chip', text: c })); });
       if (chips.childNodes.length) info.appendChild(chips);
+      var db = descBlock(p.desc); // bajo la categoria / subcategoria y antes de "Disponible"
+      if (db) info.appendChild(db);
     }
 
     // Stock

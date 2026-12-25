@@ -133,6 +133,112 @@ function splitBrand(text) {
   return { brand: titleCase(tokens.slice(0, n).join(' ')), name: tokens.slice(n).join(' ') || text };
 }
 
+/* ------------------------- descripciones de producto ------------------------- */
+/**
+ * Descripcion / caracteristicas (campo "desc" de products.json). Se toma del mismo JSON que ya se descarga
+ * (WooCommerce: short_description + description; Shopify: body_html), sin pedir paginas extra.
+ * Se convierte el HTML en texto con saltos de linea y viñetas ("• ") y se QUITA todo rastro del proveedor:
+ * enlaces, correos, telefonos, dominios, @usuarios y lineas de contacto / redes / "visitanos".
+ * Opcional: DESC_BLOQUEAR (Secret o variable, palabras separadas por coma) = nombres del proveedor que quieres borrar
+ * (la linea que los contenga se descarta). Nunca se escribe ningun nombre en el codigo.
+ */
+const DESC_MAX = { tech: 1200, orig: 700 };
+const DESC_MIN = 15;
+const ENTIDADES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '-', mdash: '-', hellip: '...', rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', laquo: '"', raquo: '"', bull: '•', middot: '·', deg: '°', times: 'x', iexcl: '¡', iquest: '¿',
+  aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', ntilde: 'ñ', uuml: 'ü', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú', Ntilde: 'Ñ', reg: '', trade: '', copy: '' };
+const decodeDesc = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 31 && n < 0x10ffff ? String.fromCodePoint(n) : ' '; }
+  return Object.prototype.hasOwnProperty.call(ENTIDADES, e) ? ENTIDADES[e] : (ENTIDADES[e.toLowerCase()] ?? ' ');
+});
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+let _descRx;
+function descRegex() { // palabras del proveedor (dominios y nombres de DESC_BLOQUEAR) calculadas una vez
+  if (_descRx) return _descRx;
+  const palabras = new Set();
+  for (const u of Object.values(URLS)) {
+    if (!u) continue;
+    try { const h = new URL(u).hostname.toLowerCase().replace(/^www\./, ''); palabras.add(h); const l = h.split('.')[0]; if (l.length >= 5) palabras.add(l); } catch { /* url invalida */ }
+  }
+  const extra = String(process.env.DESC_BLOQUEAR || '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3);
+  _descRx = {
+    host: palabras.size ? new RegExp([...palabras].map(escRe).join('|'), 'i') : null,
+    extra: extra.length ? new RegExp(extra.map(escRe).join('|'), 'i') : null,
+  };
+  return _descRx;
+}
+const DESC_URL = /(?:https?:\/\/|www\.)\S*|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|co|net|org|shop|store|tienda|info|biz|io|me)(?:\.[a-z]{2})?\b(?:\/\S*)?/gi;
+const DESC_MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const DESC_TEL = /(?:\+?\s?57[\s.-]?)?\(?\b3\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b|\+\d[\d\s().-]{8,}\d|\b\d{10,}\b/g;
+const DESC_USER = /(?:^|\s)@[\w.]{3,}/g;
+const DESC_CONTACTO = /whats\s?app|\bwa\.me\b|instagram|facebook|tiktok|telegram|s[ií]guenos|s[ií]guenos|vis[ií]tanos|cont[aá]ctanos|escr[ií]benos|ll[aá]manos|l[ií]nea de atenci[oó]n|servicio al cliente|nuestra tienda|nuestros asesores|haz tu pedido|cotiza|suscr[ií]bete|\bproveedor\b|\[proveedor\]/i;
+const DESC_ENVIO = /\benv[ií]os?\b|devoluci|pol[ií]tica|contra\s?entrega|medios? de pago|tiempos? de entrega|despachamos|\bpedidos?\b/i; // solo perfumeria: notas olfativas, no logistica
+
+function cortarDesc(t, max) {
+  if (t.length <= max) return t;
+  const c = t.slice(0, max);
+  const nl = c.lastIndexOf('\n'), sp = c.lastIndexOf(' ');
+  const at = nl > max * 0.5 ? nl : sp > max * 0.5 ? sp : max;
+  return c.slice(0, at).replace(/[\s,;:.\-•]+$/, '') + '…';
+}
+
+function limpiarDesc(html, max = 1200, { logistica = false } = {}) {
+  if (!html || typeof html !== 'string') return '';
+  const rx = descRegex();
+  let t = html
+    .replace(/<(script|style|noscript|iframe)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1')          // el enlace se va; el texto queda (y se limpia abajo)
+    .replace(/<img\b[^>]*>/gi, ' ')
+    .replace(/<\/?(?:strong|b|em|i|u|span|font|small|mark|sup|sub|abbr)\b[^>]*>/gi, '')   // texto en linea: no parte la frase
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<\/t[dh]>\s*<t[dh]\b[^>]*>/gi, ': ')         // tablas de ficha tecnica: "Marca: X"
+    .replace(/<br\s*\/?>|<\/(p|div|ul|ol|h[1-6]|tr|table|section|article|blockquote|dd|dt)>/gi, '\n')
+    .replace(/<(p|div|h[1-6]|ul|ol|table|section|article|blockquote|dl)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  t = decodeDesc(t).replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\u00a0/g, ' ');
+  const out = [];
+  for (let raw of t.split(/\n/)) {
+    let l = raw.replace(/[ \t\r\f\v]+/g, ' ').trim();
+    if (!l) { if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
+    l = l.replace(/^[•·▪●■◦*–—-]+\s*/, '• ');
+    if (!/[a-z0-9áéíóúñ]/i.test(l)) continue;                // solo adornos (-----, ****)
+    if (DESC_CONTACTO.test(l) || (rx.extra && rx.extra.test(l))) continue;
+    if (logistica && DESC_ENVIO.test(l)) continue;
+    const toca = (x) => { const r = DESC_URL.test(x) || DESC_MAIL.test(x) || DESC_TEL.test(x) || DESC_USER.test(x) || !!(rx.host && rx.host.test(x)); DESC_URL.lastIndex = DESC_MAIL.lastIndex = DESC_TEL.lastIndex = DESC_USER.lastIndex = 0; return r; };
+    if (toca(l)) { // se descarta la FRASE que trae enlace / correo / telefono / dominio; el resto de la linea se conserva
+      const viñeta = l.startsWith('• ');
+      l = l.replace(/^• /, '').split(/(?<=[.!?])\s+/).filter((x) => !toca(x)).join(' ').trim();
+      if (l.replace(/[^a-záéíóúñ]/gi, '').length < 12) continue;
+      if (viñeta) l = '• ' + l;
+    }
+    l = l.replace(/^• $/, '');
+    if (!l || l === '•') continue;
+    if (out.length && out[out.length - 1] === l) continue;   // sin lineas repetidas seguidas
+    out.push(l);
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  const txt = cortarDesc(out.join('\n').replace(/\n{3,}/g, '\n\n').trim(), max);
+  return txt.replace(/[^a-záéíóúñ]/gi, '').length >= DESC_MIN ? txt : '';
+}
+/** WooCommerce: descripcion corta + larga, sin repetir lo mismo dos veces. */
+function descTech(p) {
+  const r = descTech1(p);
+  const i = r.indexOf('\n');
+  return i > 0 && plano(r.slice(0, i)).trim() === plano(clean(p.name)).trim() && r.slice(i).trim().length >= DESC_MIN ? r.slice(i).trim() : r; // quita el titulo repetido
+}
+function descTech1(p) {
+  const max = DESC_MAX.tech;
+  const a = limpiarDesc(p.short_description, max), b = limpiarDesc(p.description, max);
+  const na = plano(a).replace(/\W+/g, ''), nb = plano(b).replace(/\W+/g, '');
+  if (a && b) {
+    if (nb.includes(na)) return b;
+    if (na.includes(nb)) return a;
+    return cortarDesc(`${a}\n\n${b}`, max);
+  }
+  return a || b;
+}
+const logDesc = (nombre, n, total) => console.log(`   > ${nombre}: descripciones leidas: ${n} de ${total} productos (${total - n} sin descripcion)`);
+
 /* ----------------------- 1) Perfumeria 1.1 (100 ml) ---------------------- */
 /**
  * Proveedor 1.1: sitio propio (no Shopify). Se lee el texto de la pagina.
@@ -400,6 +506,7 @@ function parseOrig(products) {
   parseOrig.combosDescartados = 0;
   parseOrig.pequenosDescartados = 0; // muestras, decants, minis y presentaciones de menos de 75 ml (por opcion de compra)
   parseOrig.sinTamano = 0;           // opciones sin ml legible (se publican; revisa el log)
+  parseOrig.conDesc = 0; parseOrig.leidos = 0; // productos con descripcion / productos con al menos una opcion publicable
   for (const p of products) {
     const blob = `${p.title} ${p.product_type} ${(p.tags || []).join(' ')}`;
     const estuche = /\b(estuche|cofre|gift\s*set)\b/.test(plano(p.title)); // estuche oficial: sin regla de ml ni de "mini"
@@ -423,6 +530,9 @@ function parseOrig(products) {
     const gender = /mujer|dama|women|femen|pour femme|\bher\b/.test(tags) ? 'mujer' : /hombre|\bmen\b|masculin|homme|\bhim\b/.test(tags) ? 'hombre' : 'unisex';
     const combo = /estuche|\bset\b|\bkit\b|cofre|\bpack\b/i.test(p.title); // estuche oficial (producto cerrado, precio unico)
     const img = okUrl((p.images && p.images[0] && p.images[0].src) || '');
+    const desc = limpiarDesc(p.body_html, DESC_MAX.orig, { logistica: true });
+    if (desc) parseOrig.conDesc++;
+    parseOrig.leidos++;
     for (const v of variants) {
       const costo = Math.round(parseFloat(v.price));
       if (!costo || costo < 30000) continue;
@@ -434,6 +544,7 @@ function parseOrig(products) {
         name: clean(p.title.replace(/^(PERFUME|ESTUCHE)\s+/i, '')) + (multi ? ` - ${clean(v.title, 30)}` : ''),
         brand, size, tipo: ARABES.has(brand.toUpperCase()) ? 'arabe' : NICHO.has(brand.toUpperCase()) ? 'nicho' : 'disenador',
         gender, combo, image: img, price: precioOriginal(costo), inStock: !!v.available,
+        ...(desc ? { desc } : {}),
       });
     }
   }
@@ -451,6 +562,7 @@ async function syncOrig() {
   }
   const res = parseOrig(all);
   console.log(`\n   > Perfumeria Original: ${parseOrig.combosDescartados} combos/duos armables descartados, ${parseOrig.pequenosDescartados} muestras/minis/menos de ${ML_MIN_ORIG} ml descartados, ${parseOrig.sinTamano} sin ml legible (${all.length} productos leidos, ${res.length} opciones publicadas)`);
+  logDesc('Perfumeria Original', parseOrig.conDesc, parseOrig.leidos);
   return res;
 }
 
@@ -824,10 +936,12 @@ function parseTech(products, refs) {
     const ref = Number(refs[String(p.id)] || 0) || null;
     const price = precioTech(costo, ref);
     const sub = subcategoria(clean(p.name), cats);
+    const desc = descTech(p);
     out.push({
       id: 'tech-' + p.id, cat: 'tech', provider: 'tech', name: clean(p.name), brand: '',
       subcat: sub.key, subcatLabel: sub.label, image: okUrl(p.images && p.images[0] && p.images[0].src),
       price, refPrice: ref && ref > price ? ref : null, inStock: p.is_in_stock !== false,
+      ...(desc ? { desc } : {}),
     });
   }
   return out;
@@ -844,7 +958,9 @@ async function syncTech() {
     if (page >= Number(headers.get('x-wp-totalpages') || 1)) break;
     await sleep(600);
   }
-  return parseTech(all, refs);
+  const res = parseTech(all, refs);
+  logDesc('Innovacion', res.filter((x) => x.desc).length, res.length);
+  return res;
 }
 
 /* -------------------------------- principal ------------------------------ */
@@ -936,6 +1052,17 @@ async function main() {
   const quitar = (o) => { if (o.image && /^https?:/i.test(o.image)) { delete o.image; externas++; } };
   for (const x of result) { quitar(x); for (const v of x.variants || []) quitar(v); }
   if (externas) console.log(`> aviso: ${externas} fotos con enlace externo se quitaron del JSON publico (sin foto hasta la proxima descarga)`);
+  // Red de seguridad de descripciones: se vuelven a limpiar (tambien las conservadas de corridas anteriores)
+  {
+    let con = 0, quitadas = 0;
+    for (const x of result) {
+      if (x.desc === undefined) continue;
+      const d = typeof x.desc === 'string' && !/https?:\/\//i.test(x.desc) ? oculto(x.desc) : '';
+      if (d && !/\[proveedor\]/.test(d)) { x.desc = d; con++; } else { delete x.desc; quitadas++; }
+    }
+    const cats = ['tech', 'orig'].map((c) => `${c === 'tech' ? 'Innovacion' : 'Perf. Original'} ${result.filter((x) => x.cat === c && x.desc).length}/${result.filter((x) => x.cat === c).length}`).join(', ');
+    console.log(`> descripciones en el catalogo: ${con} productos con descripcion (${cats})${quitadas ? `; ${quitadas} se quitaron por traer rastro del proveedor` : ''}`);
+  }
   result.sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name, 'es'));
   const payload = { updatedAt: now, demo: false, meta, products: result };
   const anyOk = Object.values(meta.providers).some((x) => x.ok);
@@ -946,5 +1073,5 @@ async function main() {
   console.log(`OK: ${result.length} productos escritos en data/products.json`);
 }
 
-module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand };
+module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand, limpiarDesc, descTech };
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
