@@ -72,7 +72,6 @@
   }
   function isNew(p) { return !!p.addedAt && Date.now() - Date.parse(p.addedAt) <= NEW_DAYS * 864e5; }
   function isDest(p) { return !!DEST[p.id]; }
-  // (isOffer se define mas abajo, junto a las demas funciones de ofertas)
   function priceOk(p) {
     if (S.min == null && S.max == null) return true;
     var prices = p.variants ? p.variants.map(function (v) { return v.price; }) : [p.price];
@@ -86,7 +85,6 @@
     if (!priceOk(p)) return false;
     if (S.view === 'dest' && !isDest(p)) return false;
     if (S.view === 'nuevo' && !isNew(p)) return false;
-    if (S.view === 'oferta' && !isOffer(p)) return false;
     var defs = activeDefs();
     for (var i = 0; i < defs.length; i++) {
       var d = defs[i];
@@ -244,7 +242,6 @@
       el('h2', { class: 'qv-title', text: p.model }),
       el('div', { class: 'iq-sub', text: v ? v.gb + ' · ' + v.color : '' })));
     info.appendChild(priceRowNode(d, false));
-    var onI = offerNote(d); if (onI) info.appendChild(onI);
 
     var batTxt = v && v.battery ? v.battery + '%' : (est === 'Nuevo' ? 'Equipo nuevo' : 'Consultar');
     info.appendChild(el('div', { class: 'specs' },
@@ -273,7 +270,7 @@
         var b = el('button', { type: 'button', class: 'unit' + (on ? ' on' : ''), role: 'radio', 'aria-checked': on ? 'true' : 'false' },
           el('span', { class: 'unit-bat unit-' + (g.v.battery ? bateriaTono(g.v.battery) : 'none'), text: g.v.battery ? '🔋 ' + g.v.battery + '%' : 'Batería: consultar' }),
           el('span', { class: 'unit-meta', text: (difSim && g.v.sim ? g.v.sim + (g.n > 1 ? ' · ' : '') : '') + (g.n > 1 ? g.n + ' disponibles' : '') }),
-          el('span', { class: 'unit-price' }, ofertaDe(g.v) ? el('s', { class: 'unit-before', text: fmt(g.v.priceBefore) }) : null, fmt(g.v.price)));
+          el('span', { class: 'unit-price', text: fmt(g.v.price) }));
         b.addEventListener('click', function () { ivSel[p.id].vid = g.v.id; renderQuick(); });
         list.appendChild(b);
       });
@@ -370,36 +367,17 @@
 
   /* ------------------------------ ofertas reales ------------------------------ */
   // El robot (data/ofertas.json) guarda el precio normal en priceBefore y el rebajado en price; offerPct es el % real.
-  var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  function ofertaDe(o) {
-    if (!o || !(o.priceBefore > o.price) || !(o.offerPct >= 1)) return null;
-    return { before: o.priceBefore, pct: o.offerPct, until: o.offerUntil || '' };
-  }
-  function hastaTxt(until) { // "2027-01-06" -> "6 ene"; si la fecha ya paso no se muestra
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until || '');
-    if (!m || Date.parse(until + 'T23:59:59-05:00') < Date.now()) return '';
-    return Number(m[3]) + ' ' + MESES[Number(m[2]) - 1];
-  }
-  function offerTag(o) { return ['tag-offer', '-' + o.pct + '% OFF']; }
-  function isOffer(p) { return !!ofertaDe(p) || (p.variants || []).some(function (v) { return !!ofertaDe(v); }); }
-  // Fila de precio: con oferta, "Antes" tachado y "Ahora" destacado; sin oferta, como siempre
+  var OFERTA_TXT = 'Oferta';
+  // Insignia roja solo en productos con una oferta REAL (data/ofertas.json). No muestra "Antes" ni "Ahorras": el precio es el real.
+  function ofertaDe(o) { return o && o.priceBefore > o.price && o.offerPct >= 1 ? { pct: o.offerPct } : null; }
+  function offerTag() { return ['tag-offer', OFERTA_TXT]; }
+  // Fila de precio: solo el precio real (y la referencia de mercado de Innovación, si existe)
   function priceRowNode(d, from) {
-    var o = d.offer;
-    if (!o) {
-      var pr = el('div', { class: 'price-row' });
-      if (from) pr.appendChild(el('span', { class: 'price-from', text: 'Desde' }));
-      pr.appendChild(el('span', { class: 'price', text: fmt(d.price) }));
-      if (d.old) pr.appendChild(el('span', { class: 'price-old', title: 'Precio de referencia del mercado', text: fmt(d.old) }));
-      return pr;
-    }
-    return el('div', { class: 'price-row price-offer' },
-      el('span', { class: 'price-before' }, 'Antes: ', el('s', { text: fmt(o.before) })),
-      el('span', { class: 'price-now' }, el('span', { class: 'price-now-l', text: from ? 'Ahora desde' : 'Ahora' }), el('span', { class: 'price', text: fmt(d.price) })));
-  }
-  function offerNote(d) { // vista rapida: cuanto ahorra y hasta cuando
-    if (!d.offer) return null;
-    var h = hastaTxt(d.offer.until);
-    return el('div', { class: 'offer-note', text: 'Ahorras ' + fmt(d.offer.before - d.price) + ' (-' + d.offer.pct + '%)' + (h ? ' · Oferta hasta el ' + h : '') });
+    var pr = el('div', { class: 'price-row' });
+    if (from) pr.appendChild(el('span', { class: 'price-from', text: 'Desde' }));
+    pr.appendChild(el('span', { class: 'price', text: fmt(d.price) }));
+    if (d.old) pr.appendChild(el('span', { class: 'price-old', title: 'Precio de referencia del mercado', text: fmt(d.old) }));
+    return pr;
   }
 
   /* ------------------- datos de presentacion de un producto ------------------- */
@@ -441,7 +419,7 @@
     var d = p.cat === 'iphone' ? { name: p.model, brand: p.brand || 'Apple', price: p.price, image: p.image, tags: [garantiaCard(p) ? ['tag-green', garantiaCard(p)] : null, bateriaCard(p)].filter(Boolean), old: null, offer: ofertaDe(p) } : view(p);
     var node = el('article', { class: 'card' + (p.inStock ? '' : ' soldout') + (d.offer ? ' has-offer' : ''), 'data-id': p.id, tabindex: '0', role: 'button', 'aria-label': 'Ver detalle de ' + d.name });
     var tags = el('div', { class: 'card-tags' });
-    (d.offer ? [offerTag(d.offer)] : []).concat(extraTags(p), d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
+    (d.offer ? [offerTag()] : []).concat(extraTags(p), d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
     if (!p.inStock) tags.appendChild(el('span', { class: 'tag tag-red', text: 'Agotado' }));
     node.appendChild(el('div', { class: 'card-img' }, imgNode(d.image, EMOJI[p.cat]), tags));
     var pr = priceRowNode(d, p.cat === 'iphone' && p.variants.length > 1);
@@ -469,7 +447,7 @@
     var d = view(p);
     qvBody.textContent = '';
     var tags = el('div', { class: 'card-tags' });
-    (d.offer ? [offerTag(d.offer)] : []).concat(extraTags(p), p.cat === 'iphone' ? [] : d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
+    (d.offer ? [offerTag()] : []).concat(extraTags(p), p.cat === 'iphone' ? [] : d.tags).forEach(function (t) { tags.appendChild(el('span', { class: 'tag ' + t[0], text: t[1] })); });
     if (!d.inStock) tags.appendChild(el('span', { class: 'tag tag-red', text: 'Agotado' }));
     var media = el('div', { class: 'qv-media' }, imgNode(d.image, EMOJI[p.cat], true), tags);
 
@@ -479,9 +457,7 @@
       if (d.brand && p.cat !== 'tech') info.appendChild(el('div', { class: 'card-brand', text: d.brand }));
       info.appendChild(el('h2', { class: 'qv-title', text: p.name }));
       var pr = priceRowNode(d, false);
-      if (d.old && !d.offer) pr.appendChild(el('span', { class: 'save', text: 'Ahorras ' + fmt(d.old - d.price) }));
       info.appendChild(pr);
-      var on = offerNote(d); if (on) info.appendChild(on);
       var chips = el('div', { class: 'badge-row' });
       d.chips.forEach(function (c) { if (c) chips.appendChild(el('span', { class: 'chip', text: c })); });
       if (chips.childNodes.length) info.appendChild(chips);
@@ -592,7 +568,7 @@
     }
     var notView = function (p) { var v = S.view; S.view = 'all'; var ok = passes(p); S.view = v; return ok; };
     var cand = pool.filter(notView);
-    var nDest = cand.filter(isDest).length, nNew = cand.filter(isNew).length, nOf = cand.filter(isOffer).length;
+    var nDest = cand.filter(isDest).length, nNew = cand.filter(isNew).length;
     box.textContent = '';
     var mk = function (id, label) {
       var b = el('button', { type: 'button', class: 'qv-chip', text: label, 'aria-pressed': S.view === id ? 'true' : 'false' });
@@ -600,7 +576,6 @@
       box.appendChild(b);
     };
     mk('all', 'Todos');
-    if (nOf || S.view === 'oferta') mk('oferta', '🔥 Ofertas (' + nOf + ')');
     if (nDest || S.view === 'dest') mk('dest', '⭐ Destacados (' + nDest + ')');
     if (nNew || S.view === 'nuevo') mk('nuevo', '🆕 Recién llegados (' + nNew + ')');
     box.hidden = box.childNodes.length < 2;
@@ -620,7 +595,7 @@
     if (S.min != null || S.max != null) {
       chips.push(['Precio: ' + (S.min != null ? fmt(S.min) : 'cualquiera') + ' – ' + (S.max != null ? fmt(S.max) : 'cualquiera'), function () { S.min = null; S.max = null; syncPriceUI(); }]);
     }
-    if (S.view !== 'all') chips.push([S.view === 'dest' ? '⭐ Destacados' : S.view === 'oferta' ? '🔥 Ofertas' : '🆕 Recién llegados', function () { S.view = 'all'; }]);
+    if (S.view !== 'all') chips.push([S.view === 'dest' ? '⭐ Destacados' : '🆕 Recién llegados', function () { S.view = 'all'; }]);
     activeDefs().forEach(function (d) {
       Object.keys(selOf(d.key)).forEach(function (v) {
         chips.push([d.label + ': ' + (d.fmt ? d.fmt(v) : v), function () { delete selOf(d.key)[v]; ivSel = {}; }]);
