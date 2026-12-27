@@ -53,5 +53,5 @@ Los proveedores pueden tener páginas distintas a las que se probaron. Entra a l
 - El sitio de D-TECH mostró enlaces de casino ocultos en su pie de página (posible hackeo): avísales.
 - Tu número de WhatsApp no está en el repositorio, pero sí será visible para quien use el botón de compra (así funciona wa.me).
 - Con varias bodegas, un pedido mixto puede salir en más de 2 envíos; el carrito muestra la cantidad real.
-- El umbral de envío gratis se calcula con tus precios web; confirma quién paga el flete con Millennio.
+- El umbral de envío gratis se calcula con tus precios web; confirma quién paga el flete con el proveedor.
 - Los precios del proveedor y su stock pueden cambiar entre sincronizaciones: confirma por WhatsApp antes de cobrar.
