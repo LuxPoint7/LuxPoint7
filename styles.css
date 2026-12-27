@@ -397,3 +397,16 @@ img { -webkit-user-drag: none; user-drag: none; -webkit-touch-callout: none; }
 .qv-desc-body.is-clamped { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .qv-desc-more { padding: 6px 0 0; font-size: .86rem; }
 @media (max-width: 760px) { .qv-desc-body { font-size: .95rem; line-height: 1.65; } .qv-desc-body.is-clamped { max-height: 12.5em; } }
+
+
+/* ---- Ofertas reales: insignia, Antes (tachado) y Ahora ---- */
+.tag-offer { background: linear-gradient(135deg, #ff3d2e, #d6103f); color: #fff; font-size: .78rem; font-weight: 800; letter-spacing: .02em; padding: 4px 10px; box-shadow: 0 2px 8px rgba(214, 16, 63, .4); }
+.card.has-offer { border-color: rgba(214, 16, 63, .28); }
+.price-row.price-offer { flex-direction: column; align-items: flex-start; gap: 0; }
+.price-before { font-size: .82rem; color: var(--muted); line-height: 1.3; }
+.price-before s { text-decoration: line-through; text-decoration-color: var(--red); text-decoration-thickness: 2px; }
+.price-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+.price-now-l { font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--red); }
+.offer-note { font-size: .86rem; font-weight: 700; color: var(--green); }
+.unit-before { font-weight: 500; font-size: .74rem; color: var(--muted); margin-right: 6px; text-decoration-color: var(--red); }
+.qv-info .iq-head ~ .price-row.price-offer .price { font-size: 2rem; }

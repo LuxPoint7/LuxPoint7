@@ -64,7 +64,11 @@ for (const dir of dirs) {
       const porCampo = {};
       try { for (const [campo, txt] of textos(JSON.parse(t))) if (hayBloqueada(txt)) porCampo[campo] = (porCampo[campo] || 0) + 1; } catch { problemas.push(`${rel}: no es un JSON valido`); }
       for (const [campo, n] of Object.entries(porCampo)) problemas.push(`${rel}: ${n} producto(s) con una palabra bloqueada en el campo "${campo}"`);
-    } else if (bloqueadas.length && hayBloqueada(plano(t))) problemas.push(`${rel}: menciona una palabra bloqueada (DESC_BLOQUEAR)`);
+    } else if (bloqueadas.length && hayBloqueada(plano(t))) { // se indican las LINEAS (nunca la palabra) para poder limpiarlas
+      const lineas = [];
+      t.split('\n').forEach((ln, i) => { if (hayBloqueada(plano(ln))) lineas.push(i + 1); });
+      problemas.push(`${rel}: menciona una palabra bloqueada (DESC_BLOQUEAR)` + (lineas.length ? ` en la(s) linea(s) ${lineas.slice(0, 15).join(', ')}${lineas.length > 15 ? ' ...' : ''}` : ' (repartida entre lineas)'));
+    }
     if (/(^|[\\/])data[\\/]products\.json$/.test(f)) {
       const n = (t.match(/https?:\/\//g) || []).length;
       if (n) problemas.push(`${rel}: contiene ${n} URL(s) externas (todas las fotos deben ser locales)`);

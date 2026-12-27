@@ -151,10 +151,86 @@ const decodeDesc = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m,
   return Object.prototype.hasOwnProperty.call(ENTIDADES, e) ? ENTIDADES[e] : (ENTIDADES[e.toLowerCase()] ?? ' ');
 });
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/* ------------------------- ofertas reales (data/ofertas.json) ------------------------- */
+/**
+ * Promociones que TU decides, con descuento real:
+ *   data/ofertas.json -> { "ofertas": [ { "producto": "id o nombre", "descuento": 15, "hasta": "2027-01-31", "linea": "p11" } ] }
+ *  - "producto": id (p11-..., iphone-..., tech-...) o nombre ("Lattafa Khamrah", "iPhone 15 Pro", "Cargador 67W"). Sin tildes ni mayusculas.
+ *  - "descuento": 1 a 50 (%) sobre el precio normal (el que ya sale con tu margen).
+ *  - "hasta": opcional, AAAA-MM-DD (vale todo ese dia, hora de Bogota). Pasada la fecha el precio vuelve solo al normal.
+ *  - "linea": opcional (p11 | orig | iphone | tech) para limitar la coincidencia.
+ * El precio normal queda en priceBefore ("Antes") y el rebajado, redondeado a miles, en price ("Ahora").
+ * Carrito, WhatsApp y Google Sheets leen price, asi que cobran exactamente el precio rebajado.
+ * offerPct es el porcentaje REAL entre Antes y Ahora (despues de redondear), nunca el nominal.
+ */
+const OFERTAS_FILE = path.join(ROOT, 'data', 'ofertas.json');
+const OFERTA_MAX = 50;
+const aMiles = (n) => Math.round(n / 1000) * 1000;
+function leerOfertas() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(OFERTAS_FILE, 'utf8'));
+    const lista = Array.isArray(raw) ? raw : raw && Array.isArray(raw.ofertas) ? raw.ofertas : [];
+    return { lista: lista.filter((o) => o && typeof o === 'object'), invalido: false };
+  } catch (e) { return { lista: [], invalido: fs.existsSync(OFERTAS_FILE) }; }
+}
+const clavesOferta = (x) => {
+  const k = new Set([slug(x.id), slug(x.name || ''), slug(`${x.brand || ''} ${x.name || ''}`), slug(x.model || '')]);
+  const base = String(x.name || '').replace(/\s+-\s+[^-]*$/, ''); // "Nombre - 100 ml" -> "Nombre"
+  k.add(slug(base)); k.add(slug(`${x.brand || ''} ${base}`));
+  k.delete('');
+  return k;
+};
+/** Aplica las ofertas vigentes sobre los precios normales. Restaura antes los precios de corridas anteriores (nunca se rebaja dos veces). */
+function aplicarOfertas(items, lista, nowMs = Date.now()) {
+  const st = { entradas: lista.length, productos: 0, vencidas: 0, invalidas: 0, sinCoincidencia: [], ajustadas: 0 };
+  const restaurar = (o) => { if (o.priceBefore) o.price = o.priceBefore; delete o.priceBefore; delete o.offerPct; delete o.offerUntil; };
+  for (const x of items) { restaurar(x); for (const v of x.variants || []) restaurar(v); }
+  const claves = new Map(items.map((x) => [x, clavesOferta(x)]));
+  const conOferta = new Set();
+  for (const o of lista) {
+    const nombre = String(o.producto == null ? '' : o.producto).trim();
+    const d = Number(o.descuento);
+    if (!nombre || nombre.startsWith('_') || !(d >= 1 && d <= OFERTA_MAX)) { if (nombre && !nombre.startsWith('_')) st.invalidas++; continue; }
+    let fin = null;
+    if (o.hasta != null && o.hasta !== '') {
+      fin = /^\d{4}-\d{2}-\d{2}$/.test(String(o.hasta)) ? Date.parse(`${o.hasta}T23:59:59-05:00`) : NaN;
+      if (Number.isNaN(fin)) { st.invalidas++; continue; }
+      if (nowMs > fin) { st.vencidas++; continue; }
+    }
+    const k = slug(nombre), linea = String(o.linea || '').trim().toLowerCase();
+    const hallados = items.filter((x) => (!linea || x.cat === linea) && claves.get(x).has(k));
+    if (!hallados.length) { st.sinCoincidencia.push(nombre); continue; }
+    const poner = (t) => {
+      if (t.priceBefore) return false;
+      const antes = t.price, ahora = aMiles(antes * (1 - d / 100));
+      const pct = Math.round((1 - ahora / antes) * 100);
+      if (!(ahora >= 1000) || ahora >= antes || pct < 1) return false;
+      t.priceBefore = antes; t.price = ahora; t.offerPct = pct;
+      if (o.hasta) t.offerUntil = String(o.hasta);
+      if (Math.abs(pct - d) > 2) st.ajustadas++;
+      return true;
+    };
+    for (const x of hallados) {
+      if (conOferta.has(x)) continue; // si un producto sale dos veces, vale la primera
+      let ok = false;
+      if (x.variants && x.variants.length) { for (const v of x.variants) ok = poner(v) || ok; } else ok = poner(x);
+      if (ok) { conOferta.add(x); st.productos++; }
+    }
+  }
+  for (const x of items) { // iPhone: el precio del modelo es el de su unidad mas barata (con su oferta, si la tiene)
+    if (!x.variants || !x.variants.length) continue;
+    x.variants.sort((a, b) => a.price - b.price);
+    const v = x.variants[0];
+    x.price = v.price;
+    if (v.priceBefore) { x.priceBefore = v.priceBefore; x.offerPct = v.offerPct; if (v.offerUntil) x.offerUntil = v.offerUntil; }
+  }
+  return st;
+}
+
 /* -------- palabras bloqueadas (DESC_BLOQUEAR): sirven para descripcion, MARCA y TITULO -------- */
 /**
  * Cada palabra se vuelve una expresion tolerante: sin importar mayusculas ni tildes, con letras repetidas de mas
- * ("Millenio" = "Millennio") y con espacios flexibles ("Perfumeria Millenio" = "PERFUMERÍA  MILLENNIO").
+ * ("Casaa" = "Casa") y con espacios flexibles ("Mi Tienda" = "MI  TIENDA"). Los ejemplos de aqui son inventados.
  * Minimo 4 letras por palabra (para no dañar nombres normales). Los nombres NUNCA estan en el codigo ni en el log.
  */
 const ACENTOS = { a: 'aáàäâ', e: 'eéèëê', i: 'iíìïî', o: 'oóòöô', u: 'uúùüû', n: 'nñ', c: 'cç' };
@@ -1086,6 +1162,16 @@ async function main() {
     if (m.marcas || m.titulos || m.descartados) console.log(`> privacidad: ${m.marcas} marcas y ${m.titulos} titulos limpiados de nombres bloqueados${m.descartados ? `, ${m.descartados} productos descartados (el titulo era solo el nombre bloqueado)` : ''}`);
   }
 
+  { // Ofertas reales (data/ofertas.json): Antes = precio normal con tu margen, Ahora = precio con descuento
+    const of = leerOfertas();
+    if (of.invalido) console.log('> OJO: data/ofertas.json no es un JSON valido; no se aplica ninguna oferta');
+    const r = aplicarOfertas(result, of.lista);
+    console.log(`> ofertas: ${r.productos} productos con oferta (${r.entradas} lineas en data/ofertas.json)` +
+      (r.vencidas ? `, ${r.vencidas} vencidas (precio normal)` : '') + (r.invalidas ? `, ${r.invalidas} con datos invalidos (descuento 1-${OFERTA_MAX} y fecha AAAA-MM-DD)` : '') +
+      (r.ajustadas ? `; en ${r.ajustadas} el % real difiere del pedido por el redondeo a miles` : '') +
+      (r.sinCoincidencia.length ? `; sin coincidencia: ${r.sinCoincidencia.slice(0, 8).map((x) => `"${x}"`).join(', ')}${r.sinCoincidencia.length > 8 ? ' ...' : ''}` : ''));
+  }
+
   if (!DRY) {
     const o = await optimizarFotosP11();
     console.log(o.sinSharp ? '> optimizacion de fotos: omitida (sharp no esta instalado)' : `> fotos 1.1 optimizadas a WebP: ${o.creadas} nuevas${o.fallidas ? `, ${o.fallidas} fallidas` : ''}`);
@@ -1134,5 +1220,5 @@ async function main() {
   console.log(`OK: ${result.length} productos escritos en data/products.json`);
 }
 
-module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand, limpiarDesc, descTech, limpiarMarcasTitulos, sinBloqueadas, tieneBloqueada };
+module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand, limpiarDesc, descTech, limpiarMarcasTitulos, sinBloqueadas, tieneBloqueada, aplicarOfertas };
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });
