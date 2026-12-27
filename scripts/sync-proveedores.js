@@ -151,6 +151,62 @@ const decodeDesc = (s) => String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m,
   return Object.prototype.hasOwnProperty.call(ENTIDADES, e) ? ENTIDADES[e] : (ENTIDADES[e.toLowerCase()] ?? ' ');
 });
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/* -------- palabras bloqueadas (DESC_BLOQUEAR): sirven para descripcion, MARCA y TITULO -------- */
+/**
+ * Cada palabra se vuelve una expresion tolerante: sin importar mayusculas ni tildes, con letras repetidas de mas
+ * ("Millenio" = "Millennio") y con espacios flexibles ("Perfumeria Millenio" = "PERFUMERÍA  MILLENNIO").
+ * Minimo 4 letras por palabra (para no dañar nombres normales). Los nombres NUNCA estan en el codigo ni en el log.
+ */
+const ACENTOS = { a: 'aáàäâ', e: 'eéèëê', i: 'iíìïî', o: 'oóòöô', u: 'uúùüû', n: 'nñ', c: 'cç' };
+let _bloq;
+function bloqueadas() {
+  if (_bloq) return _bloq;
+  _bloq = [];
+  for (const w of String(process.env.DESC_BLOQUEAR || '').split(/[,;\n]/)) {
+    const base = plano(w).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (base.replace(/ /g, '').length < 4) continue;
+    const pat = [...base.replace(/(.)\1+/g, '$1')].map((ch) => (ch === ' ' ? '[\\s\\-_.·|]*' : `[${ACENTOS[ch] || ch}]+`)).join('');
+    _bloq.push(new RegExp(pat, 'i'));
+  }
+  return _bloq;
+}
+const tieneBloqueada = (t) => { const x = String(t || ''); return bloqueadas().some((r) => r.test(x)); };
+/** Quita del texto toda palabra bloqueada y deja los bordes limpios (sin "-", "|" ni espacios sueltos). */
+function sinBloqueadas(t) {
+  let x = String(t || '');
+  for (const r of bloqueadas()) x = x.replace(new RegExp(r.source, 'gi'), ' ');
+  return x.replace(/\s{2,}/g, ' ').replace(/^[\s\-–—|·:,.]+|[\s\-–—|·:,.]+$/g, '').replace(/\(\s*\)/g, '').trim();
+}
+const letrasDe = (t) => String(t || '').replace(/[^a-záéíóúñü]/gi, '').length;
+/** Marca obvia (de la lista de marcas conocidas) que aparece al inicio del titulo; si no hay, vacio. */
+function marcaDeTitulo(titulo) {
+  const up = ` ${plano(titulo)} `;
+  for (const b of BRANDS_ALL) { const k = plano(b); if (k.length >= 3 && up.startsWith(` ${k} `)) return titleCase(b); }
+  return '';
+}
+/** Limpia marca y titulo de TODOS los productos (incluye los conservados de corridas anteriores). Devuelve contadores. */
+function limpiarMarcasTitulos(items) {
+  const st = { marcas: 0, titulos: 0, descartados: 0 };
+  if (!bloqueadas().length) return st;
+  for (let k = items.length - 1; k >= 0; k--) {
+    const x = items[k];
+    if (tieneBloqueada(x.brand)) {
+      const b = sinBloqueadas(x.brand);
+      x.brand = letrasDe(b) >= 3 ? b : '';
+      if (!x.brand) x.brand = marcaDeTitulo(sinBloqueadas(x.name));
+      st.marcas++;
+    }
+    for (const campo of ['name', 'model']) {
+      if (x[campo] && tieneBloqueada(x[campo])) {
+        const t = sinBloqueadas(x[campo]);
+        if (campo === 'name' && letrasDe(t) < 3) { items.splice(k, 1); st.descartados++; break; }
+        x[campo] = t; if (campo === 'name') st.titulos++;
+      }
+    }
+  }
+  return st;
+}
+
 let _descRx;
 function descRegex() { // palabras del proveedor (dominios y nombres de DESC_BLOQUEAR) calculadas una vez
   if (_descRx) return _descRx;
@@ -159,10 +215,10 @@ function descRegex() { // palabras del proveedor (dominios y nombres de DESC_BLO
     if (!u) continue;
     try { const h = new URL(u).hostname.toLowerCase().replace(/^www\./, ''); palabras.add(h); const l = h.split('.')[0]; if (l.length >= 5) palabras.add(l); } catch { /* url invalida */ }
   }
-  const extra = String(process.env.DESC_BLOQUEAR || '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3);
+  const bl = bloqueadas();
   _descRx = {
     host: palabras.size ? new RegExp([...palabras].map(escRe).join('|'), 'i') : null,
-    extra: extra.length ? new RegExp(extra.map(escRe).join('|'), 'i') : null,
+    extra: bl.length ? new RegExp(bl.map((r) => r.source).join('|'), 'i') : null,
   };
   return _descRx;
 }
@@ -1025,6 +1081,11 @@ async function main() {
     if (antes !== result.length || sinFoto) console.log(`> privacidad: ${antes - result.length} tarjetas de regalo descartadas, ${sinFoto} productos sin foto con marca (su archivo en img/p se borra en la limpieza)`);
   }
 
+  { // Marca y titulo sin nombres del proveedor (DESC_BLOQUEAR), tambien en lo conservado de corridas anteriores
+    const m = limpiarMarcasTitulos(result);
+    if (m.marcas || m.titulos || m.descartados) console.log(`> privacidad: ${m.marcas} marcas y ${m.titulos} titulos limpiados de nombres bloqueados${m.descartados ? `, ${m.descartados} productos descartados (el titulo era solo el nombre bloqueado)` : ''}`);
+  }
+
   if (!DRY) {
     const o = await optimizarFotosP11();
     console.log(o.sinSharp ? '> optimizacion de fotos: omitida (sharp no esta instalado)' : `> fotos 1.1 optimizadas a WebP: ${o.creadas} nuevas${o.fallidas ? `, ${o.fallidas} fallidas` : ''}`);
@@ -1057,7 +1118,7 @@ async function main() {
     let con = 0, quitadas = 0;
     for (const x of result) {
       if (x.desc === undefined) continue;
-      const d = typeof x.desc === 'string' && !/https?:\/\//i.test(x.desc) ? oculto(x.desc) : '';
+      const d = typeof x.desc === 'string' && !/https?:\/\//i.test(x.desc) ? oculto(x.desc).split('\n').filter((l) => !tieneBloqueada(l)).join('\n').trim() : '';
       if (d && !/\[proveedor\]/.test(d)) { x.desc = d; con++; } else { delete x.desc; quitadas++; }
     }
     const cats = ['tech', 'orig'].map((c) => `${c === 'tech' ? 'Innovacion' : 'Perf. Original'} ${result.filter((x) => x.cat === c && x.desc).length}/${result.filter((x) => x.cat === c).length}`).join(', ');
@@ -1073,5 +1134,5 @@ async function main() {
   console.log(`OK: ${result.length} productos escritos en data/products.json`);
 }
 
-module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand, limpiarDesc, descTech };
+module.exports = { unidadesIphone, agruparIphone, aplicarFicha, etiquetaEstado, leerBateria, leerSim, leerIncluye, parseP11, parseOrig, parseIphone, parseIphoneCards, asignarFotosP11, optimizarFotosP11, localizarFotos, syncIphone, parseTech, splitBrand, limpiarDesc, descTech, limpiarMarcasTitulos, sinBloqueadas, tieneBloqueada };
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

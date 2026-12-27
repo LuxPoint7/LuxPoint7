@@ -105,6 +105,7 @@ jobs:
           URL_PERF_ORIG: ${{ secrets.URL_PERF_ORIG }}
           URL_IPHONE: ${{ secrets.URL_IPHONE }}
           URL_INNOVACION: ${{ secrets.URL_INNOVACION }}
+          DESC_BLOQUEAR: ${{ secrets.DESC_BLOQUEAR }}
       - uses: actions/configure-pages@v5
       - name: Subir artefacto de Pages
         uses: actions/upload-pages-artifact@v3
